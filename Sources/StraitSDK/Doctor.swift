@@ -50,38 +50,38 @@ public func doctorFindings(publishableKey: String, endpoint: String, platform: S
         ok("key.ok", "Publishable key is set")
     } else if publishableKey.hasPrefix("st_live_") || publishableKey.hasPrefix("st_test_") {
         error("key.secret", "This is a secret key, not the publishable key",
-              "Use the publishable key (st_pub_…) from Dashboard → Get started, and revoke this secret key in Dashboard → Settings → Secret keys: it has been inside your app.")
+              "Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in your developer page › Keys: it has been inside your app.")
     } else {
-        error("key.invalid", "Not a publishable key", "Copy the publishable key (st_pub_…) from Dashboard → Get started.")
+        error("key.invalid", "Not a publishable key", "Copy the publishable key (st_pub_…) from step 1 of your developer page.")
     }
 
     guard let host = doctorHost(endpoint) else {
         error("endpoint.invalid", "The endpoint isn't an https link domain",
-              "Set endpoint to your link domain from Dashboard → Get started, e.g. https://<handle>.strait.link.")
+              "Set endpoint to your link domain from step 1 of your developer page, e.g. https://<handle>.strait.link.")
         return out
     }
     guard let status = file?.status else {
         error("host.unreachable", "Can't reach \(host)",
-              "Check that endpoint is your link domain (Dashboard → Get started) and that this device is online.")
+              "Check that endpoint is your link domain (step 1 of your developer page) and that this device is online.")
         return out
     }
     // A 404 "not configured" from a Strait link domain is no app yet (app.none), not a missing file.
     guard let ids = status == 200 ? aasaAppIDs(file?.body) : (notConfigured(status, file?.body) ? [] : nil) else {
         error("host.file_missing", "\(host) doesn't serve apple-app-site-association",
-              "Use your Strait link domain as endpoint (Dashboard → Get started); Strait serves this file there.")
+              "Use your Strait link domain as endpoint (step 1 of your developer page); Strait serves this file there.")
         return out
     }
     let listed = ids.joined(separator: ", ")
     if ids.isEmpty {
         error("app.none", "No \(platform == "ios" ? "iOS" : platform) app is set up for \(host)",
-              "Fill in Dashboard → Apps & stores (\(platform == "ios" ? "Team ID and bundle ID" : "package name and SHA-256 fingerprint")), wait a minute, then check again. "
-                + "Already done? Make sure \(host) is your link domain from Dashboard → Get started.")
+              "Fill in step 2 of your developer page or Settings › Your app and website (\(platform == "ios" ? "Team ID and bundle ID" : "package name and SHA-256 fingerprint")), wait a minute, then check again. "
+                + "Already done? Make sure \(host) is your link domain from step 1 of your developer page.")
     } else if let app = appId, !app.isEmpty {
         // iOS can't read its Team ID at runtime: match the bundle ID suffix, show the full appID.
         if let match = ids.first(where: { $0.hasSuffix("." + app) }) {
             ok("app.listed", "\(host) lists \(match)")
         } else {
-            error("app.missing", "\(host) doesn't list \(app)", "Add \(app) in Dashboard → Apps & stores (listed now: \(listed)).")
+            error("app.missing", "\(host) doesn't list \(app)", "Add \(app) in step 2 of your developer page or Settings › Your app and website (listed now: \(listed)).")
         }
     } else {
         out.append(DoctorFinding(id: "app.unknown", severity: "warn", title: "\(host) lists \(listed)", fix: "Make sure your app is one of these."))

@@ -91,7 +91,7 @@ Swift Package Manager:
 Xcode: **File → Add Package Dependencies…** and paste the repo URL, or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/strait-link/strait-sdk-swift", from: "0.11.8")
+.package(url: "https://github.com/strait-link/strait-sdk-swift", from: "0.11.9")
 // target dependency: .product(name: "StraitSDK", package: "strait-sdk-swift")
 ```
 <!-- /brand:install -->
@@ -115,6 +115,21 @@ strait.onLink { event in                                    // replays past even
     router.open(path, params: event.params ?? [:])
 }
 ```
+
+**Swift 6.** A new Xcode 26 app builds this as written: its target sets *Default Actor Isolation* to
+`MainActor`, so the global `strait` belongs to the main actor. A target in Swift 6 language mode without that
+setting (an older project moved to Swift 6, or a Swift package) stops with "let 'strait' is not
+concurrency-safe because non-'Sendable' type 'StraitLinks' may have shared mutable state". Put it on the
+main actor yourself, where your app delegate and scene delegate already run:
+
+```swift
+@MainActor let strait = StraitLinks(StraitLinksConfig(
+    publishableKey: "st_pub_live_…",
+    endpoint: "https://<your-handle>.strait.link"
+))
+```
+
+Checked with Xcode 26.6 (Swift 6.3) for the iOS Simulator, both settings (10 Dec 2026).
 
 ### UIKit with scenes (SceneDelegate)
 
@@ -480,7 +495,7 @@ strait.doctor { report in            // bundleId defaults to Bundle.main.bundleI
 ```
 
 An `error` line carries its fix, e.g. `<handle>.strait.link doesn't list com.yourapp. Add
-com.yourapp in Dashboard → Apps & stores (listed now: …)`. `report.ok` is false when any finding is
+com.yourapp in step 2 of your developer page or Settings › Your app and website (listed now: …)`. `report.ok` is false when any finding is
 an `error`. iOS can't read its Team ID, so check that the Team ID in the `lists` line is yours.
 The ids and wording are the same in every Strait SDK; `doctorFindings(...)` is the pure check behind it.
 

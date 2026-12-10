@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.9 (10 Dec 2026)
+
+- `doctor()` fixes point where a developer can act, in the V13 dashboard's words (shared-spec ADR 0002 amendment,
+  10 Dec 2026): app IDs and fingerprints → "step 2 of your developer page or Settings › Your app and website"; the
+  publishable key and link domain → "step 1 of your developer page"; a secret key in the app → revoke it in "your
+  developer page › Keys". No retired screen names (Get started, Apps & stores, Secret keys). Same wording in every
+  Strait SDK and the CLI; doctor vectors regenerated (byte-identical copies).
+- README: Swift 6. A new Xcode 26 app (default actor isolation MainActor) builds the global `let strait` as written;
+  a Swift 6 target without that setting needs `@MainActor let strait`. Checked with Xcode 26.6 for the iOS Simulator.
+
 ## 0.11.8 (10 Nov 2026)
 
 - Privacy manifest (`PrivacyInfo.xcprivacy`) now declares **User ID** (`NSPrivacyCollectedDataTypeUserID`: linked to
