@@ -28,7 +28,7 @@ final class DoctorFindingsTests: XCTestCase {
     func testSecretKeys() {
         let secret = DoctorFinding(id: "key.secret", severity: "error",
             title: "This is a secret key, not the publishable key",
-            fix: "Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in your developer page › Keys: it has been inside your app.")
+            fix: "Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in Developer › Keys (sign in to Strait): it has been inside your app.")
         XCTAssertEqual(check(key: "st_live_xyz").first, secret)
         XCTAssertEqual(check(key: "st_test_xyz").first, secret)
     }
