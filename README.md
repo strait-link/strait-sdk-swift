@@ -204,6 +204,28 @@ strait.pendingOpenReports { count in }   // saved reports waiting to be sent (de
 strait.flushOpenReports { }              // send them now
 ```
 
+### Confirm the screen a link opened
+
+Strait can see that your app received a link, but not which screen your router then showed. Tell it, on the
+screen you opened for the link, within 30 seconds of the open:
+
+```swift
+strait.onLink { e in
+    if e.path?.hasPrefix("/p/") == true { router.show(.product(slug: String(e.path!.dropFirst(3)))) }
+}
+
+// in the product screen
+.onAppear { strait.screenShown("ProductScreen") }   // UIKit: viewDidAppear
+```
+
+The SDK attaches the name to the last link open it reported (a direct link or a matched install) and sends it
+once (contract B29): a second call for the same open, a call more than 30 s later, or a call with no link open
+sends nothing. A name is 1 to 64 characters of letters, digits and `_ . : / -` (no spaces, nothing else, not
+trimmed); any other name sends nothing. Offline or busy, it is saved and retried like an open report, and it
+waits behind its open when that open is still queued offline or still being sent (never sent ahead of it). Nothing
+while Strait is switched off or waiting for consent. The dashboard then shows the open reached that screen,
+not only the app.
+
 ### Lifecycle and storage
 
 - `start` observes `UIApplication` didBecomeActive / willResignActive /
@@ -582,6 +604,7 @@ launches), so ask once. Without the option (default `false`) nothing changes: no
 | B19 paste handoff: chosen in the dashboard and read from the `/v1/match` reply (`ios.pasteHandoff`) at runtime; `clipboardBoost` deprecated, `detectPatterns` first (no prompt), read only when a URL is likely, `parseHandoffUrl`, `POST /v1/handoff/claim`; `claimHandoff(text:)` + `StraitPasteButton` | ✓ |
 | B22 old Firebase `*.page.link` links: short link → `/v1/resolve` (engine matches the old host + code); long link `/?link=<url>` → the `link` value is the destination, read on the device, no lookup (`pageLinkLongLink`, vectors v8) | ✓ |
 | B27 `setUserId(_:)`: `userId` + `userIdHashed` (`userIdField`, vectors v14) on later `/v1/event` bodies only; memory only; emails/phones SHA-256 hashed on the device; cleared by `setEnabled(false)` | ✓ |
+| B29 `screenShown(_:)`: one `/v1/open {kind: "screen", screen, openId}` note for the last direct or matched deferred open, within 30 s (`screenNote`, vectors v18); memory only; queued like an open; nothing while off | ✓ |
 | B23 `doctor()` setup check: one GET of the AASA, then `doctorFindings` (key, endpoint, host, bundle ID; ids and wording from shared-spec ADR 0002) | ✓ (B1–B6a, B8–B19, B22, B23) |
 
 Both `test-vectors.json` (signature) and `conformance-vectors.json` (pure

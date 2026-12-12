@@ -276,6 +276,32 @@ func eventClickId(_ stored: String?, now: Double, explicit: String? = nil) -> St
     return age >= 0 && age <= ATTRIBUTION_WINDOW_MS ? clickId.lowercased() : nil
 }
 
+/// B29: how long after a link open the app can confirm the screen it opened.
+let SCREEN_WINDOW_MS: Double = 30_000
+
+/// The last link open the SDK reported (B29), kept in memory only.
+struct LinkOpenMark: Equatable {
+    let openId: String
+    let at: Double
+}
+
+/// What a `screenShown` call sends (B29).
+struct ScreenNote: Equatable {
+    let openId: String
+    let screen: String
+}
+
+/// The screen note for the last link open (contract B29), or nil: `name` is 1-64 of `A-Z a-z 0-9 _ . : / -`
+/// exactly (no trimming), `last` has a non-empty `openId` and a finite `at`, and `now` is 0 to SCREEN_WINDOW_MS after it.
+func screenNote(_ name: String, last: LinkOpenMark?, now: Double) -> ScreenNote? {
+    let bytes = Array(name.utf8)
+    guard (1...64).contains(bytes.count), bytes.allSatisfy({ b in
+        (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) || "_.:/-".utf8.contains(b)
+    }), let last = last, !last.openId.isEmpty, last.at.isFinite else { return nil }
+    let age = now - last.at
+    return age >= 0 && age <= SCREEN_WINDOW_MS ? ScreenNote(openId: last.openId, screen: name) : nil
+}
+
 /// True when the remembered tap (`stored`, see `rememberTap`) is set but can no
 /// longer be used: unreadable, malformed, or opened more than
 /// `ATTRIBUTION_WINDOW_MS` before `now` (or after it). The SDK then deletes it

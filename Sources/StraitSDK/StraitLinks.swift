@@ -320,6 +320,12 @@ public final class StraitLinks {
     /// B27: the app's own user (`setUserId`), already hashed when it was an email or phone. In memory only;
     /// guarded by `lock`.
     private var userId: UserIdField?
+    /// B29: the last link open reported (direct, or the install's matched deferred open). In memory only;
+    /// a screen note clears it. Guarded by `lock`.
+    private var lastLinkOpen: LinkOpenMark?
+    /// B29 (ADR 0013): opens whose send waits for the engine's answer, by openId: sends still out, and the
+    /// screen note to send once the last one is answered. Guarded by `lock`.
+    private var openSends: [String: (count: Int, waiting: [() -> Void])] = [:]
     /// The jitter in `retryDelayMs` (tests fix it).
     var random: () -> Double = { Double.random(in: 0..<1) }
 
@@ -410,7 +416,7 @@ public final class StraitLinks {
     public func setEnabled(_ enabled: Bool, completion: (() -> Void)? = nil) {
         config.storage.setItem(Self.enabledKey, enabled ? "1" : "0")
         guard enabled else {
-            withLock { userId = nil }
+            withLock { userId = nil; lastLinkOpen = nil }
             // Opting out also deletes what was saved to send later.
             locked(tapLock) { config.storage.setItem(Self.tapKey, "") }
             return serial { [self] done in
@@ -436,6 +442,58 @@ public final class StraitLinks {
         let field = userIdField(id)
         // The switch is read under the lock, so a concurrent setEnabled(false) can't leave an id behind.
         withLock { userId = isEnabled ? field : nil }
+    }
+
+    /// Contract B29: call it on the screen your router opened for a link, within 30 s of the open, e.g.
+    /// `strait.screenShown("ProductScreen")`. One note per link open (the first call wins); a name is 1-64
+    /// of letters, digits and `_ . : / -`, anything else sends nothing. Nothing while switched off. Offline
+    /// or busy, it is saved and retried like an open report.
+    public func screenShown(_ name: String) {
+        guard isEnabled else { return }
+        let now = config.now()
+        let note: ScreenNote? = withLock {
+            let n = screenNote(name, last: lastLinkOpen, now: now)
+            if n != nil { lastLinkOpen = nil } // one note per open
+            return n
+        }
+        guard let note = note else { return }
+        let rep = QueuedReport.screen(ScreenReport(
+            openId: note.openId, screen: note.screen, platform: config.platform, at: Int64(now),
+            appVersion: wireVersion(config.appVersion), sdkVersion: wireVersion(config.sdkVersion) ?? StraitLinks.wireSdkVersion
+        ))
+        // Never ahead of its open: while the open waits in the queue (offline), the note waits behind it.
+        let send = { [self] in
+            serial { [self] done in
+                let q = readQueue()
+                let behind = holdsOpen(q, note.openId)
+                if behind && isEnabled { writeQueue(pruneOpenQueue(q + [rep], now: config.now()) { Double($0.at) }) }
+                done()
+                if !behind && isEnabled { report(rep) }
+            }
+        }
+        // While the open's send is in flight, the note waits for its answer (then queued behind it if it failed).
+        let inFlight: Bool = withLock {
+            guard openSends[note.openId] != nil else { return false }
+            openSends[note.openId]!.waiting.append(send)
+            return true
+        }
+        if !inFlight { send() }
+    }
+
+    /// B29: an open's send to the engine starts; `openAnswered` once it is answered (and queued if it failed).
+    private func openSending(_ id: String) {
+        withLock { openSends[id, default: (0, [])].count += 1 }
+    }
+
+    private func openAnswered(_ id: String) {
+        let ready: [() -> Void] = withLock {
+            guard var s = openSends[id] else { return [] }
+            s.count -= 1
+            if s.count > 0 { openSends[id] = s; return [] }
+            openSends[id] = nil
+            return s.waiting
+        }
+        ready.forEach { $0() }
     }
 
     /// A link delivered while the app is running: Universal Link
@@ -758,11 +816,12 @@ public final class StraitLinks {
             // Navigation never waits for the report (none while opted out).
             if on {
                 if let clickId = clickId { noteTap(clickId, at: t0) }
-                report(OpenReport(
+                withLock { lastLinkOpen = LinkOpenMark(openId: id, at: t0) }
+                report(.open(OpenReport(
                     openId: id, kind: .direct, route: route, appState: appState, platform: platform, url: reportUrl(url),
                     clickId: clickId, linkId: nil, matched: true, reason: nil, firstLaunch: firstLaunch, at: t0,
                     appVersion: config.appVersion, sdkVersion: config.sdkVersion
-                ))
+                )))
             }
             done(route, true, nil, Destination(url: url, path: path, params: params), nil)
         case .shortLink where !on:
@@ -783,7 +842,10 @@ public final class StraitLinks {
             ]
             if let dc = config.deviceClass { body["deviceClass"] = dc }
             addVersions(&body, appVersion: config.appVersion, sdkVersion: config.sdkVersion)
+            withLock { lastLinkOpen = LinkOpenMark(openId: id, at: t0) }
+            openSending(id)
             call("POST", "/v1/resolve", body) { [self] r in
+                defer { openAnswered(id) }
                 guard case let .success(res) = r else {
                     // Switched off while the resolve was out (F4): route the way an opted-out tap does.
                     if !isEnabled { return lookupOnly() }
@@ -802,7 +864,7 @@ public final class StraitLinks {
                     rep.matched = matched
                     rep.reason = reason
                     rep.linkId = linkId
-                    report(rep)
+                    report(.open(rep))
                 }
                 done(.appLink, matched, reason, matched ? destination(json["longUrl"] as? String) : .none, linkId)
             }
@@ -829,7 +891,11 @@ public final class StraitLinks {
         // link is here, since no event may follow it (a loading state would never end).
         let quiet = { [self] in record && withLock { directArrived } }
         if !quiet() { announce(LinkStart(id: id, kind: .deferred, appState: .closed, rawUrl: nil, at: t0)) }
-        let done = { [self] (e: LinkEvent) -> LinkEvent in quiet() ? e : emit(e) }
+        let done = { [self] (e: LinkEvent) -> LinkEvent in
+            if quiet() { return e }
+            if record && e.matched { withLock { lastLinkOpen = LinkOpenMark(openId: id, at: t0) } } // B29: the install's own link open
+            return emit(e)
+        }
         // B19: only the once-per-install check, only on iOS, and only when the
         // workspace turned the paste handoff on. That choice comes from the
         // engine's /v1/match reply on this launch; nothing is kept for later.
@@ -981,6 +1047,9 @@ public final class StraitLinks {
             path = "/v1/event"
             body["type"] = nil
             body["at"] = nil
+        case .screen:
+            path = "/v1/open" // B29: nothing but the note, no device class
+            body["type"] = nil
         }
         call("POST", path, body) { [self] r in
             let res = try? r.get()
@@ -1001,11 +1070,20 @@ public final class StraitLinks {
         }
     }
 
-    /// Report an open now; keep it for retry if it doesn't get through.
-    private func report(_ rep: OpenReport) {
-        sendReport(.open(rep)) { [self] status in
-            if shouldRetryReport(status) { enqueue(.open(rep)) } else { flush(completion: nil) } // the network works
+    /// Report an open (or a screen note) now; keep it for retry if it doesn't get through.
+    private func report(_ rep: QueuedReport) {
+        var openId: String?
+        if case let .open(o) = rep { openId = o.openId }
+        if let openId { openSending(openId) }
+        sendReport(rep) { [self] status in
+            if shouldRetryReport(status) { enqueue(rep) } else { flush(completion: nil) } // the network works
+            if let openId { openAnswered(openId) }
         }
+    }
+
+    /// B29: the queue still holds the open with this openId.
+    private func holdsOpen(_ q: [QueuedReport], _ openId: String) -> Bool {
+        q.contains { if case let .open(r) = $0 { return r.openId == openId } else { return false } }
     }
 
     private func flush(completion: (() -> Void)?) {
@@ -1034,6 +1112,11 @@ public final class StraitLinks {
                     done()
                     waiters.forEach { $0() }
                     return
+                }
+                // B29: a screen note waits while its open is still queued.
+                if case let .screen(n) = queue[i], holdsOpen(keep + queue[(i + 1)...], n.openId) {
+                    keep.append(queue[i])
+                    return next(i + 1)
                 }
                 sendReport(queue[i]) { status in
                     // Once one gets no answer, a 429 or a 5xx, keep it and the rest for later.
@@ -1177,23 +1260,41 @@ struct QueuedEvent: Codable {
     var userIdHashed: Bool?
 }
 
-/// One entry of `strait.pendingOpens`: an open report for /v1/open, or (`"type":"event"`)
-/// an event for /v1/event.
+/// B29: the screen the app showed for a link open, saved like an open report.
+struct ScreenReport: Codable {
+    var type = "screen"
+    var openId: String
+    var kind = "screen"
+    var screen: String
+    var platform: String
+    var at: Int64 // whole ms, when the app called screenShown
+    var appVersion: String?
+    var sdkVersion: String?
+}
+
+/// One entry of `strait.pendingOpens`: an open report for /v1/open, (`"type":"event"`)
+/// an event for /v1/event, or (`"type":"screen"`) a screen note for /v1/open (B29).
 enum QueuedReport: Codable {
     case open(OpenReport)
     case event(QueuedEvent)
+    case screen(ScreenReport)
 
     private enum Keys: String, CodingKey { case type }
 
     init(from decoder: Decoder) throws {
         let type = try decoder.container(keyedBy: Keys.self).decodeIfPresent(String.self, forKey: .type)
-        self = type == "event" ? .event(try QueuedEvent(from: decoder)) : .open(try OpenReport(from: decoder))
+        switch type {
+        case "event": self = .event(try QueuedEvent(from: decoder))
+        case "screen": self = .screen(try ScreenReport(from: decoder))
+        default: self = .open(try OpenReport(from: decoder))
+        }
     }
 
     func encode(to encoder: Encoder) throws {
         switch self {
         case let .open(r): try r.encode(to: encoder)
         case let .event(e): try e.encode(to: encoder)
+        case let .screen(n): try n.encode(to: encoder)
         }
     }
 
@@ -1201,6 +1302,7 @@ enum QueuedReport: Codable {
         switch self {
         case let .open(r): return r.at
         case let .event(e): return e.at
+        case let .screen(n): return n.at
         }
     }
 }
