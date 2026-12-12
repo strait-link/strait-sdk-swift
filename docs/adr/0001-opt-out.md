@@ -72,3 +72,24 @@ detect and the read (the read is what prompts). Found in the Unity port's review
 The check then ends with the `/v1/match` answer (`no_match`) and is marked done: that request left while the SDK
 was on and the engine already counted the install, so switching back on does not send a second match for the
 same install (the paste step is not retried for it).
+
+## Amendment 12 Dec 2026: waitForConsent
+While waiting for consent the SDK behaves exactly as when it is off.
+Ledger row GAP-9 (DPDP / GDPR): an app that must ask before anything is sent had to call `setEnabled(false)`
+before `start()` on every first launch, and that stored a "no" the person never gave. Same design in every
+Strait SDK (web, React Native, Capacitor, Android, Flutter, Swift, Unity).
+- New option `waitForConsent: Bool = false` on `StraitLinksConfig` (and `StraitConfig`, for the legacy
+  `Strait.resolveDeferredLink`). Options: do nothing (apps call `setEnabled(false)` first: wrong stored answer,
+  easy to forget), a separate consent state (a second switch to keep in step with this one), or this option on
+  top of the existing switch. **Chosen: the option**, no new storage key and no new wire.
+- It changes only the case where `strait.enabled` is absent: the SDK is then off exactly as after
+  `setEnabled(false)` (no engine call, nothing queued, no tap id, `isEnabled` false, the first-launch check left
+  due). With the option, any stored value other than `"1"` also reads as off (the safe side; Swift's storage
+  can't report a failed read, so an unexpected value is the unreadable case). Without it, the rule stays
+  "anything but `"0"` is on".
+- A stored answer always wins: `"1"` on, `"0"` off. `setEnabled(true)` stores `"1"` and runs the first-launch
+  check that waited (existing behaviour); `setEnabled(false)` stores `"0"`.
+- As when off, a Strait short link the person taps is looked up on `/v1/lookup`, which records nothing (host +
+  path and the publishable key only). Every other engine call is refused.
+- Security lens: less data leaves the device before consent; no new input, key or endpoint. Architecture: no
+  engine change, one read of the same key (`StraitLinks.enabled(_:waitForConsent:)` shared by both entry points).

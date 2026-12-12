@@ -42,3 +42,30 @@ final class LegacyOptOutTests: XCTestCase {
         XCTAssertEqual(Recorder.paths, ["/v1/match"])
     }
 }
+
+/// GAP-9: the legacy call honours `waitForConsent` the same way (no stored answer = no call).
+final class LegacyConsentTests: XCTestCase {
+    override func setUp() { LegacyOptOutTests.Recorder.paths = [] }
+    private var session: URLSession {
+        let c = URLSessionConfiguration.ephemeral
+        c.protocolClasses = [LegacyOptOutTests.Recorder.self]
+        return URLSession(configuration: c)
+    }
+    private func config(wait: Bool) -> StraitConfig {
+        StraitConfig(publishableKey: "st_pub_test_x", endpoint: "https://acme.strait.link", waitForConsent: wait)
+    }
+
+    func testPendingSendsNothing() async {
+        let r = await Strait.resolveDeferredLink(config(wait: true), session: session, storage: MemoryStorage())
+        XCTAssertEqual(r, .none)
+        XCTAssertEqual(LegacyOptOutTests.Recorder.paths, [])
+    }
+
+    func testAgreedAsksTheEngine() async {
+        let s = MemoryStorage()
+        s.setItem(StraitLinks.enabledKey, "1")
+        let r = await Strait.resolveDeferredLink(config(wait: true), session: session, storage: s)
+        XCTAssertTrue(r.matched)
+        XCTAssertEqual(LegacyOptOutTests.Recorder.paths, ["/v1/match"])
+    }
+}
