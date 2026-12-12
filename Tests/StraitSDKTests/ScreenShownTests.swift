@@ -209,6 +209,48 @@ final class ScreenShownTests: XCTestCase {
         XCTAssertEqual(queue(h).count, 0)
     }
 
+    // R1 second pass (ADR 0013 "In flight counts as pending"): the open is pending until the engine answers it.
+    private func noteWhileOpenInFlight(_ code: Int) -> Harness {
+        let h = Harness(FakeEngine(ok), storage: returning())
+        h.engine.modes["/v1/open"] = .hold(code)
+        h.start(DIRECT)
+        h.strait.screenShown("ProductScreen")
+        XCTAssertEqual(screens(h).count, 0, "no kind:screen request while its open is in flight")
+        h.engine.modes["/v1/open"] = nil
+        h.engine.releaseHeld()
+        return h
+    }
+
+    func testOpenInFlightThen2xxTheNoteGoesRightAfterIt() throws {
+        let h = noteWhileOpenInFlight(202)
+        let id = try XCTUnwrap(h.events.first?.id)
+        let sent = h.engine.calls(to: "/v1/open").compactMap(\.body)
+        XCTAssertEqual(sent.map { [$0["openId"] as? String, $0["kind"] as? String] }, [[id, "direct"], [id, "screen"]])
+        XCTAssertEqual(queue(h).count, 0)
+    }
+
+    func testOpenInFlightThen5xxTheNoteIsQueuedBehindTheOpen() {
+        let h = noteWhileOpenInFlight(503)
+        XCTAssertEqual(screens(h).count, 0)
+        XCTAssertEqual(queue(h).map { $0["kind"] as? String }, ["direct", "screen"])
+    }
+
+    func testOpenInFlightThen4xxTheNoteMayGo() {
+        let h = noteWhileOpenInFlight(400)
+        XCTAssertEqual(screens(h).count, 1)
+    }
+
+    func testShortLinkANoteMadeWhileTheResolveIsOutWaitsForItsAnswer() {
+        let h = Harness(FakeEngine(ok), storage: returning())
+        h.start()
+        h.engine.modes["/v1/resolve"] = .hold(200)
+        h.strait.handle(urlString: "https://links.test/sale")
+        h.strait.screenShown("Sale")
+        XCTAssertEqual(screens(h).count, 0)
+        h.engine.releaseHeld()
+        XCTAssertEqual(screens(h).count, 1)
+    }
+
     func testOffOrWaitingForConsentSendsAndKeepsNothing() {
         let h = Harness(FakeEngine(ok), storage: returning(), waitForConsent: true)
         h.start(DIRECT)

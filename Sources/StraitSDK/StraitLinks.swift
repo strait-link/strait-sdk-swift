@@ -323,6 +323,9 @@ public final class StraitLinks {
     /// B29: the last link open reported (direct, or the install's matched deferred open). In memory only;
     /// a screen note clears it. Guarded by `lock`.
     private var lastLinkOpen: LinkOpenMark?
+    /// B29 (ADR 0013): opens whose send waits for the engine's answer, by openId: sends still out, and the
+    /// screen note to send once the last one is answered. Guarded by `lock`.
+    private var openSends: [String: (count: Int, waiting: [() -> Void])] = [:]
     /// The jitter in `retryDelayMs` (tests fix it).
     var random: () -> Double = { Double.random(in: 0..<1) }
 
@@ -459,13 +462,38 @@ public final class StraitLinks {
             appVersion: wireVersion(config.appVersion), sdkVersion: wireVersion(config.sdkVersion) ?? StraitLinks.wireSdkVersion
         ))
         // Never ahead of its open: while the open waits in the queue (offline), the note waits behind it.
-        serial { [self] done in
-            let q = readQueue()
-            let behind = holdsOpen(q, note.openId)
-            if behind && isEnabled { writeQueue(pruneOpenQueue(q + [rep], now: config.now()) { Double($0.at) }) }
-            done()
-            if !behind { report(rep) }
+        let send = { [self] in
+            serial { [self] done in
+                let q = readQueue()
+                let behind = holdsOpen(q, note.openId)
+                if behind && isEnabled { writeQueue(pruneOpenQueue(q + [rep], now: config.now()) { Double($0.at) }) }
+                done()
+                if !behind && isEnabled { report(rep) }
+            }
         }
+        // While the open's send is in flight, the note waits for its answer (then queued behind it if it failed).
+        let inFlight: Bool = withLock {
+            guard openSends[note.openId] != nil else { return false }
+            openSends[note.openId]!.waiting.append(send)
+            return true
+        }
+        if !inFlight { send() }
+    }
+
+    /// B29: an open's send to the engine starts; `openAnswered` once it is answered (and queued if it failed).
+    private func openSending(_ id: String) {
+        withLock { openSends[id, default: (0, [])].count += 1 }
+    }
+
+    private func openAnswered(_ id: String) {
+        let ready: [() -> Void] = withLock {
+            guard var s = openSends[id] else { return [] }
+            s.count -= 1
+            if s.count > 0 { openSends[id] = s; return [] }
+            openSends[id] = nil
+            return s.waiting
+        }
+        ready.forEach { $0() }
     }
 
     /// A link delivered while the app is running: Universal Link
@@ -815,7 +843,9 @@ public final class StraitLinks {
             if let dc = config.deviceClass { body["deviceClass"] = dc }
             addVersions(&body, appVersion: config.appVersion, sdkVersion: config.sdkVersion)
             withLock { lastLinkOpen = LinkOpenMark(openId: id, at: t0) }
+            openSending(id)
             call("POST", "/v1/resolve", body) { [self] r in
+                defer { openAnswered(id) }
                 guard case let .success(res) = r else {
                     // Switched off while the resolve was out (F4): route the way an opted-out tap does.
                     if !isEnabled { return lookupOnly() }
@@ -1042,8 +1072,12 @@ public final class StraitLinks {
 
     /// Report an open (or a screen note) now; keep it for retry if it doesn't get through.
     private func report(_ rep: QueuedReport) {
+        var openId: String?
+        if case let .open(o) = rep { openId = o.openId }
+        if let openId { openSending(openId) }
         sendReport(rep) { [self] status in
             if shouldRetryReport(status) { enqueue(rep) } else { flush(completion: nil) } // the network works
+            if let openId { openAnswered(openId) }
         }
     }
 
