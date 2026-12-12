@@ -286,6 +286,8 @@ public final class StraitLinks {
     public static let installTimeKey = "strait.installTime"
     /// The opt-out switch (`setEnabled`): "0" = off, "1" = on; absent = on (off with `waitForConsent`).
     public static let enabledKey = "strait.enabled"
+    /// F43-1 (B30): the link the update gate withheld, `{"url","at","minVersion"}`, delivered after the update (24 h).
+    public static let updateLinkKey = "strait.pendingUpdateLink"
     /// This SDK's version, sent as `sdkVersion` with every request that records an app open or
     /// install. Equals the newest `## X.Y.Z` in CHANGELOG.md (a test checks it): bump both together.
     public static let sdkVersion = "0.11.9"
@@ -300,6 +302,8 @@ public final class StraitLinks {
     private let lock = NSLock()
     /// Serialises every read-modify-write of `strait.lastTap` (B18).
     private let tapLock = NSLock()
+    /// Serialises writes of `strait.pendingUpdateLink` (F43-1, B30).
+    private let updateLinkLock = NSLock()
     private var events: [LinkEvent] = []
     private var listeners: [(Int, (LinkEvent) -> Void)] = []
     private var startListeners: [(Int, (LinkStart) -> Void)] = []
@@ -371,6 +375,11 @@ public final class StraitLinks {
             flush(completion: nil)
             deliver { completion?() }
         }
+        // F43-1 (B30): the link the update gate kept, once the app is new enough (within 24 h). Cleared first
+        // (a clear that did not stick delivers nothing): one delivery ever. Then the launch link as usual.
+        if let due = takeKeptUpdateLink() {
+            handleUrl(due, appState: .closed, firstLaunch: false, completion: nil)
+        }
         if let initial = initialURL {
             // Opened by a link on first launch = the user's intent right now: no
             // deferred check, but this open still counts as the install's first.
@@ -421,6 +430,7 @@ public final class StraitLinks {
             withLock { userId = nil; lastLinkOpen = nil }
             // Opting out also deletes what was saved to send later.
             locked(tapLock) { config.storage.setItem(Self.tapKey, "") }
+            locked(updateLinkLock) { config.storage.setItem(Self.updateLinkKey, "") }
             return serial { [self] done in
                 writeQueue([])
                 done()
@@ -544,7 +554,8 @@ public final class StraitLinks {
     }
 
     /// A link needs a newer app (the minimum set on the dashboard Apps page): the link is not sent to `onLink`
-    /// and this runs instead of the SDK's update sheet, at most once per launch. nil = the SDK's sheet.
+    /// and this runs instead of the SDK's update sheet, for every such link. nil = the SDK's sheet (once per
+    /// launch). The link is kept for a day and delivered on the first `start()` after the update (B30).
     public func onUpdateRequired(_ handler: ((AppUpdateInfo) -> Void)?) {
         withLock { updateHandler = handler }
     }
@@ -744,6 +755,24 @@ public final class StraitLinks {
 
     /// Remember the tap of an attributed open (B15), or forget the older one
     /// when this newer attributed open has no tap id the SDK knows.
+    /// F43-1: save the link the update gate withheld (the newest wins). Checked under the lock: nothing while off.
+    private func keepUpdateLink(url: String, minVersion: String) {
+        guard let value = keptUpdateLinkValue(url: url, at: config.now(), minVersion: minVersion) else { return }
+        locked(updateLinkLock) { if isEnabled { config.storage.setItem(Self.updateLinkKey, value) } }
+    }
+
+    /// F43-1: the kept link when it is due now, after clearing it; clears an expired or invalid one. Nil while off.
+    private func takeKeptUpdateLink() -> String? {
+        locked(updateLinkLock) {
+            guard isEnabled, let stored = config.storage.getItem(Self.updateLinkKey), !stored.isEmpty else { return nil }
+            let now = config.now()
+            let due = pendingUpdateLinkDue(stored, appVersion: config.appVersion, now: now)
+            guard due != nil || keptUpdateLink(stored, now: now) == nil else { return nil }
+            config.storage.setItem(Self.updateLinkKey, "")
+            return (config.storage.getItem(Self.updateLinkKey) ?? "").isEmpty ? due : nil
+        }
+    }
+
     private func noteTap(_ clickId: String?, at: Double) {
         // Checked under the lock: a reply that lands after setEnabled(false) keeps no tap.
         locked(tapLock) { if isEnabled { config.storage.setItem(Self.tapKey, clickId.map { rememberTap($0, at: at) } ?? "") } }
@@ -1146,7 +1175,10 @@ public final class StraitLinks {
                 defer { updatePrompted = true }
                 return (!updatePrompted, updateHandler)
             }
-            if first { if let hook = hook { deliver { hook(info) } } else { UpdateSheet.show(info) } }
+            // L43-2: the hook runs for every withheld link; the SDK's own sheet once per launch.
+            if let hook = hook { deliver { hook(info) } } else if first { UpdateSheet.show(info) }
+            // F43-1: kept for a day, delivered on the first start() after the update.
+            if let url = e.url { keepUpdateLink(url: url, minVersion: rule.minVersion) }
             return e
         }
         let cbs: [(LinkEvent) -> Void] = withLock {

@@ -6,7 +6,8 @@ import UIKit
 // J15 "please update the app" (engine ADR 0240). The workspace sets a minimum app version per OS on the
 // dashboard Apps page; the engine sends it as `appUpdate` on /v1/resolve, /v1/lookup and /v1/match. An app
 // older than that does not get the link (it would land on the wrong page): `onUpdateRequired` runs instead,
-// or, when the app set none, the SDK shows a small sheet that opens the App Store. At most once per launch.
+// or, when the app set none, the SDK shows a small sheet that opens the App Store (at most once per launch).
+// The hook runs for every such link (L43-2). The link is kept for a day and delivered after the update (B30).
 
 /// What `onUpdateRequired` gets when a link needs a newer app.
 public struct AppUpdateInfo: Equatable {
@@ -59,6 +60,36 @@ func compareVersions(_ a: String, _ b: String) -> Int? {
 func isTooOld(appVersion: String?, minVersion: String) -> Bool {
     guard let app = appVersion else { return false }
     return compareVersions(app, minVersion) == -1
+}
+
+/// F43-1 (contract B30): a link withheld by the update gate is kept this long (`strait.pendingUpdateLink`).
+let UPDATE_LINK_TTL_MS: Double = 86_400_000
+
+/// The kept link to deliver on this start, or nil. `stored` = `{"url","at","minVersion"}` as saved by the gate:
+/// due when it parses, `url` is a non-empty string, `at` is a finite number, `0 <= now - at < UPDATE_LINK_TTL_MS`,
+/// and `appVersion` is at least `minVersion` by the gate's own compare (`compareVersions`).
+func pendingUpdateLinkDue(_ stored: String?, appVersion: String?, now: Double) -> String? {
+    guard let kept = keptUpdateLink(stored, now: now), let min = kept.minVersion, let app = appVersion,
+          let cmp = compareVersions(app, min), cmp >= 0 else { return nil }
+    return kept.url
+}
+
+/// The kept link when it is valid and inside its day (still too old or not); else nil (clear it).
+func keptUpdateLink(_ stored: String?, now: Double) -> (url: String, minVersion: String?)? {
+    guard let data = stored?.data(using: .utf8),
+          let v = (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) as? [String: Any],
+          let url = v["url"] as? String, !url.isEmpty,
+          let n = v["at"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+    let at = n.doubleValue
+    guard at.isFinite else { return nil }
+    let age = now - at
+    return age >= 0 && age < UPDATE_LINK_TTL_MS ? (url, v["minVersion"] as? String) : nil
+}
+
+/// The value saved as `strait.pendingUpdateLink`.
+func keptUpdateLinkValue(url: String, at: Double, minVersion: String) -> String? {
+    let v: [String: Any] = ["url": url, "at": Int64(at), "minVersion": minVersion]
+    return (try? JSONSerialization.data(withJSONObject: v, options: .sortedKeys)).flatMap { String(data: $0, encoding: .utf8) }
 }
 
 /// The default prompt: the J15 sheet. iOS only, main actor.
