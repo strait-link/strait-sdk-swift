@@ -25,6 +25,27 @@ final class ConformanceTests: XCTestCase {
         XCTAssertEqual(c["OPEN_QUEUE_MAX_AGE_MS"] as? Double, OPEN_QUEUE_MAX_AGE_MS)
         XCTAssertEqual(c["ATTRIBUTION_WINDOW_MS"] as? Double, ATTRIBUTION_WINDOW_MS)
         XCTAssertEqual(c["USER_ID_MAX"] as? Int, USER_ID_MAX)
+        XCTAssertEqual(c["SCREEN_WINDOW_MS"] as? Double, SCREEN_WINDOW_MS)
+        // RETURN_DAYS and DAY_MS (and the returnNote group, exempt in spec-pin.json): B28 not on this branch.
+    }
+
+    /// B29 (shared-spec ADR 0013): the screen note for the last link open. A `last` this SDK can't hold
+    /// (openId not a string, at missing or not a number) is no last open.
+    func testScreenNote() throws {
+        for v in try cases("screenNote") {
+            let name = try XCTUnwrap(v["name"] as? String)
+            let last = (v["last"] as? [String: Any]).flatMap { l -> LinkOpenMark? in
+                guard let id = l["openId"] as? String, let at = l["at"] as? Double else { return nil }
+                return LinkOpenMark(openId: id, at: at)
+            }
+            let expected = (v["expected"] as? [String: Any]).map {
+                ScreenNote(openId: $0["openId"] as? String ?? "", screen: $0["screen"] as? String ?? "")
+            }
+            XCTAssertEqual(
+                screenNote(try XCTUnwrap(v["screen"] as? String, name), last: last, now: try XCTUnwrap(v["now"] as? Double, name)),
+                expected, name
+            )
+        }
     }
 
     /// B27 (shared-spec ADR 0009): what setUserId sends with later events.
@@ -55,7 +76,7 @@ final class ConformanceTests: XCTestCase {
     }
 
     func testVersion() {
-        XCTAssertEqual(vectors["version"] as? Int, 16)
+        XCTAssertEqual(vectors["version"] as? Int, 18)
     }
 
     func testEventClickId() throws {

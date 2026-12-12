@@ -7,6 +7,12 @@
   person's answer with `setEnabled(true)` or `setEnabled(false)`. A stored answer always wins; `setEnabled(true)`
   runs the first-launch check that waited. Default `false`: unchanged. Also on `StraitConfig` for the legacy
   `Strait.resolveDeferredLink`. README: "Ask first (DPDP / GDPR)".
+- `strait.screenShown(_:)` (contract B29, shared-spec ADR 0013): call it on the screen your router opened for a
+  link, within 30 s of the open. The SDK sends one note per link open (`POST /v1/open {kind: "screen", screen,
+  openId}` of the last direct or matched deferred open, kept in memory only), saved and retried like an open
+  report. Names: 1 to 64 of letters, digits and `_ . : / -`; anything else sends nothing. Nothing while switched
+  off or waiting for consent. Engines without it answer 400, which ends the note. Conformance vectors v18
+  (`screenNote`). README: "Confirm the screen a link opened".
 
 ## 0.11.9 (10 Dec 2026)
 
