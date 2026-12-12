@@ -225,6 +225,26 @@ trimmed); any other name sends nothing. Offline or busy, it is saved and retried
 while Strait is switched off or waiting for consent. The dashboard then shows the open reached that screen,
 not only the app.
 
+### When the app is too old for a link
+
+On the dashboard Apps page, your developer can set the lowest iPhone app version that opens your links (and the
+App Store ID). When someone taps a link in an older version, the SDK does not send that link to `onLink` (the
+old app would show the wrong page). It asks them to update instead, once per app launch.
+
+By default the SDK shows a small sheet over your app: "Update the app to see this", a button "Update in the App
+Store" (opens your App Store page) and "Not now". With no App Store ID set there is no sheet, only a line in the
+Xcode console. To show your own screen instead:
+
+```swift
+strait.onUpdateRequired { info in
+    // info.appVersion, info.minVersion, info.storeUrl (nil without an App Store ID), info.url (the link)
+    router.show(.updateApp(storeUrl: info.storeUrl))
+}
+```
+
+The SDK compares the numbers at the start of each version (`3.9` is older than `3.10`, `4` equals `4.0.0`).
+If your version has no number at the start, the link opens as usual.
+
 ### Lifecycle and storage
 
 - `start` observes `UIApplication` didBecomeActive / willResignActive /

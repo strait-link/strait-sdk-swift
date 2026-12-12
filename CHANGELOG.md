@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- J15 "please update the app" (engine ADR 0240): when the workspace set a minimum iPhone app version on the
+  dashboard Apps page and this app is older, a matched link is not sent to `onLink`. `onUpdateRequired { info in }`
+  runs instead, or, when unset, a small sheet with "Update in the App Store" (needs the App Store ID). Once per launch.
 - `waitForConsent` (GAP-9, DPDP / GDPR; ADR 0001 amendment 12 Dec 2026): `StraitLinksConfig(waitForConsent: true)`
   keeps Strait off (no engine call, nothing queued, no tap id, `isEnabled` false) until the app stores the
   person's answer with `setEnabled(true)` or `setEnabled(false)`. A stored answer always wins; `setEnabled(true)`
