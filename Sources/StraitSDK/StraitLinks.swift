@@ -454,10 +454,18 @@ public final class StraitLinks {
             return n
         }
         guard let note = note else { return }
-        report(.screen(ScreenReport(
+        let rep = QueuedReport.screen(ScreenReport(
             openId: note.openId, screen: note.screen, platform: config.platform, at: Int64(now),
             appVersion: wireVersion(config.appVersion), sdkVersion: wireVersion(config.sdkVersion) ?? StraitLinks.wireSdkVersion
-        )))
+        ))
+        // Never ahead of its open: while the open waits in the queue (offline), the note waits behind it.
+        serial { [self] done in
+            let q = readQueue()
+            let behind = holdsOpen(q, note.openId)
+            if behind && isEnabled { writeQueue(pruneOpenQueue(q + [rep], now: config.now()) { Double($0.at) }) }
+            done()
+            if !behind { report(rep) }
+        }
     }
 
     /// A link delivered while the app is running: Universal Link
@@ -1039,6 +1047,11 @@ public final class StraitLinks {
         }
     }
 
+    /// B29: the queue still holds the open with this openId.
+    private func holdsOpen(_ q: [QueuedReport], _ openId: String) -> Bool {
+        q.contains { if case let .open(r) = $0 { return r.openId == openId } else { return false } }
+    }
+
     private func flush(completion: (() -> Void)?) {
         let start: Bool = withLock {
             if flushWaiters != nil {
@@ -1065,6 +1078,11 @@ public final class StraitLinks {
                     done()
                     waiters.forEach { $0() }
                     return
+                }
+                // B29: a screen note waits while its open is still queued.
+                if case let .screen(n) = queue[i], holdsOpen(keep + queue[(i + 1)...], n.openId) {
+                    keep.append(queue[i])
+                    return next(i + 1)
                 }
                 sendReport(queue[i]) { status in
                     // Once one gets no answer, a 429 or a 5xx, keep it and the rest for later.
