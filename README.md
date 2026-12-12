@@ -531,6 +531,30 @@ If your app asks for consent first (for example under India's DPDP Act or a GDPR
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `matched: false, reason: "disabled"`. Whether you need consent, and for what, is a question for your own legal advice.
 The legacy `Strait.resolveDeferredLink` honours the same switch: it reads it from the same storage (default `UserDefaults.standard`; pass `storage:` if you give `StraitLinks` another one), and while off it sends nothing (no install) and returns `.none`.
 
+### Ask first (DPDP / GDPR)
+
+While waiting for consent the SDK behaves exactly as when it is off.
+To send nothing before the person has answered, start with `waitForConsent: true`. Until you store an answer,
+Strait behaves as if `setEnabled(false)` had been called: no engine call, nothing queued, no tap id kept, and
+`isEnabled` is false. The first-launch (deferred) check waits too, and runs as soon as the person agrees.
+
+```swift
+let strait = StraitLinks(StraitLinksConfig(
+    publishableKey: "st_pub_live_…",
+    endpoint: "https://acme.strait.link",
+    waitForConsent: true
+))
+strait.start()
+
+// Your consent screen:
+func personAgreed() { strait.setEnabled(true) }   // stored; the first-launch check runs now
+func personRefused() { strait.setEnabled(false) } // stored; Strait stays off
+```
+
+A stored answer always wins over the option (`setEnabled(true)` = on, `setEnabled(false)` = off, kept across
+launches), so ask once. Without the option (default `false`) nothing changes: no answer stored means on.
+`StraitConfig(waitForConsent:)` does the same for the legacy `Strait.resolveDeferredLink`.
+
 ## Behaviours (shared-spec/SDK-CONTRACT.md)
 
 | # | Status |

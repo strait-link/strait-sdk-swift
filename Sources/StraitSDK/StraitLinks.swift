@@ -190,6 +190,10 @@ public struct StraitLinksConfig {
     /// `StraitLinks.sdkVersion`, e.g. `"capacitor/0.4.3"` (contract B25), so support can tell a wrapper's app
     /// from a native one. Same rule as `appVersion`; nil or unusable = this SDK's version. Apps leave it nil.
     public var sdkVersion: String?
+    /// Ask first (DPDP / GDPR, ADR 0001 amendment 12 Dec 2026): true = Strait stays off (`isEnabled` false, no
+    /// engine call, nothing queued or remembered) until the app stores the person's answer with `setEnabled`.
+    /// A stored answer always wins. Default false: no answer stored = on, as before.
+    public var waitForConsent: Bool
 
     public init(
         publishableKey: String,
@@ -207,7 +211,8 @@ public struct StraitLinksConfig {
         deviceClass: String? = currentDeviceClass(),
         installTime: @escaping () -> Double? = { StraitLinksConfig.markerInstallTime() },
         appVersion: String? = currentAppVersion(),
-        sdkVersion: String? = nil
+        sdkVersion: String? = nil,
+        waitForConsent: Bool = false
     ) {
         self.publishableKey = publishableKey
         self.endpoint = endpoint
@@ -225,6 +230,7 @@ public struct StraitLinksConfig {
         self.installTime = installTime
         self.appVersion = appVersion
         self.sdkVersion = sdkVersion
+        self.waitForConsent = waitForConsent
     }
 
     /// The default `installTime` (contract B6a): the creation time, in whole ms, of the marker
@@ -276,7 +282,7 @@ public final class StraitLinks {
     public static let tapKey = "strait.lastTap"
     /// The app's install time stored next to the flag (contract B6a), decimal epoch ms.
     public static let installTimeKey = "strait.installTime"
-    /// The opt-out switch (`setEnabled`): "0" = off; absent = on.
+    /// The opt-out switch (`setEnabled`): "0" = off, "1" = on; absent = on (off with `waitForConsent`).
     public static let enabledKey = "strait.enabled"
     /// This SDK's version, sent as `sdkVersion` with every request that records an app open or
     /// install. Equals the newest `## X.Y.Z` in CHANGELOG.md (a test checks it): bump both together.
@@ -385,8 +391,15 @@ public final class StraitLinks {
 
     // MARK: Opt-out
 
-    /// The opt-out switch's current value (see `setEnabled`). Default true.
-    public var isEnabled: Bool { config.storage.getItem(Self.enabledKey) != "0" }
+    /// The opt-out switch's current value (see `setEnabled`). Default true; false with `waitForConsent`
+    /// until an answer is stored.
+    public var isEnabled: Bool { Self.enabled(config.storage, waitForConsent: config.waitForConsent) }
+
+    /// The stored answer wins. None: on, or off with `waitForConsent` (then anything but "1" is off).
+    static func enabled(_ storage: StraitStorage, waitForConsent: Bool) -> Bool {
+        let v = storage.getItem(enabledKey)
+        return waitForConsent ? v == "1" : v != "0"
+    }
 
     /// Opt-out switch for consent flows (default on, kept in `storage` across launches). Off: no
     /// open reports, no events, no deferred or clipboard matching, nothing remembered; reports saved

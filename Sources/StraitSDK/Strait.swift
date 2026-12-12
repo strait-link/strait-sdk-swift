@@ -20,10 +20,14 @@ public struct StraitConfig {
     public let endpoint: String
     /// Sent as `appVersion` with the match (see `StraitLinksConfig.appVersion`). Default: `currentAppVersion()`.
     public let appVersion: String?
-    public init(publishableKey: String, endpoint: String, appVersion: String? = currentAppVersion()) {
+    /// Same as `StraitLinksConfig.waitForConsent`: true = no call until an answer is stored with `setEnabled`.
+    public let waitForConsent: Bool
+    public init(publishableKey: String, endpoint: String, appVersion: String? = currentAppVersion(),
+                waitForConsent: Bool = false) {
         self.publishableKey = publishableKey
         self.endpoint = endpoint
         self.appVersion = appVersion
+        self.waitForConsent = waitForConsent
     }
 }
 
@@ -33,13 +37,13 @@ public enum Strait {
     /// returns `.none` on any error. The server adds the observed IP.
     /// `storage`: the one `StraitLinks` uses (same default), so its opt-out switch
     /// (`setEnabled(false)`, kept as `strait.enabled`) is honoured: while off this
-    /// sends nothing (no install) and returns `.none`.
+    /// sends nothing (no install) and returns `.none`, as it does with `waitForConsent` before an answer.
     public static func resolveDeferredLink(
         _ config: StraitConfig,
         session: URLSession = .shared,
         storage: StraitStorage = UserDefaultsStorage()
     ) async -> MatchResult {
-        guard storage.getItem(StraitLinks.enabledKey) != "0" else { return .none } // opted out (ADR 0001)
+        guard StraitLinks.enabled(storage, waitForConsent: config.waitForConsent) else { return .none } // off (ADR 0001)
         let device = collectDevice()
         let base = config.endpoint.hasSuffix("/") ? String(config.endpoint.dropLast()) : config.endpoint
         guard let url = URL(string: "\(base)/v1/match") else { return .none }

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `waitForConsent` (GAP-9, DPDP / GDPR; ADR 0001 amendment 12 Dec 2026): `StraitLinksConfig(waitForConsent: true)`
+  keeps Strait off (no engine call, nothing queued, no tap id, `isEnabled` false) until the app stores the
+  person's answer with `setEnabled(true)` or `setEnabled(false)`. A stored answer always wins; `setEnabled(true)`
+  runs the first-launch check that waited. Default `false`: unchanged. Also on `StraitConfig` for the legacy
+  `Strait.resolveDeferredLink`. README: "Ask first (DPDP / GDPR)".
+
 ## 0.11.9 (10 Dec 2026)
 
 - `doctor()` fixes point where a developer can act, in the V13 dashboard's words (shared-spec ADR 0002 amendment,
