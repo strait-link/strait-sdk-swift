@@ -226,6 +226,33 @@ waits behind its open when that open is still queued offline or still being sent
 while Strait is switched off or waiting for consent. The dashboard then shows the open reached that screen,
 not only the app.
 
+### When the app is too old for a link
+
+On the dashboard Apps page, your developer can set the lowest iPhone app version that opens your links (and the
+App Store ID). When someone taps a link in an older version, the SDK does not send that link to `onLink` (the
+old app would show the wrong page). It asks them to update instead (the SDK's sheet at most once per app launch;
+your own `onUpdateRequired` runs for every such link).
+
+By default the SDK shows a small sheet over your app: "Update the app to see this", a button "Update in the App
+Store" (opens your App Store page) and "Not now". With no App Store ID set there is no sheet, only a line in the
+Xcode console. To show your own screen instead:
+
+```swift
+strait.onUpdateRequired { info in
+    // info.appVersion, info.minVersion, info.storeUrl (nil without an App Store ID), info.url (the link)
+    router.show(.updateApp(storeUrl: info.storeUrl))
+}
+```
+
+The SDK compares the numbers at the start of each version (`3.9` is older than `3.10`, `4` equals `4.0.0`).
+If your version has no number at the start, the link opens as usual.
+
+**Strait keeps the link for a day.** The SDK saves the link it held back on the device (the newest one wins). When
+the person updates and opens the app within 24 hours, `start()` sends that link to `onLink` once, like any link
+open, so the app opens right on the page they tapped. A link older than 24 hours is dropped; if the app is still too
+old, the link waits. Nothing is saved while Strait is switched off or waiting for consent, and `setEnabled(false)`
+deletes it (contract B30).
+
 ### Lifecycle and storage
 
 - `start` observes `UIApplication` didBecomeActive / willResignActive /

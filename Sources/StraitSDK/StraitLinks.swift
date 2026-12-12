@@ -43,6 +43,8 @@ public struct LinkEvent: Equatable {
     /// method "fingerprint", confidence "probable". nil when not
     /// matched or the engine doesn't send it (engine ADR 0081).
     public internal(set) var match: MatchInfo? = nil
+    /// J15: the engine's `appUpdate.ios` for this link; checked when the event is emitted.
+    var appUpdate: AppUpdateRule? = nil
 }
 
 /// How the engine matched a deferred link and how sure it is (engine ADR 0081).
@@ -284,6 +286,8 @@ public final class StraitLinks {
     public static let installTimeKey = "strait.installTime"
     /// The opt-out switch (`setEnabled`): "0" = off, "1" = on; absent = on (off with `waitForConsent`).
     public static let enabledKey = "strait.enabled"
+    /// F43-1 (B30): the link the update gate withheld, `{"url","at","minVersion"}`, delivered after the update (24 h).
+    public static let updateLinkKey = "strait.pendingUpdateLink"
     /// This SDK's version, sent as `sdkVersion` with every request that records an app open or
     /// install. Equals the newest `## X.Y.Z` in CHANGELOG.md (a test checks it): bump both together.
     public static let sdkVersion = "0.11.9"
@@ -298,6 +302,8 @@ public final class StraitLinks {
     private let lock = NSLock()
     /// Serialises every read-modify-write of `strait.lastTap` (B18).
     private let tapLock = NSLock()
+    /// Serialises writes of `strait.pendingUpdateLink` (F43-1, B30).
+    private let updateLinkLock = NSLock()
     private var events: [LinkEvent] = []
     private var listeners: [(Int, (LinkEvent) -> Void)] = []
     private var startListeners: [(Int, (LinkStart) -> Void)] = []
@@ -323,6 +329,9 @@ public final class StraitLinks {
     /// B29: the last link open reported (direct, or the install's matched deferred open). In memory only;
     /// a screen note clears it. Guarded by `lock`.
     private var lastLinkOpen: LinkOpenMark?
+    /// J15: the app's update handler, and whether this launch already asked for an update.
+    private var updateHandler: ((AppUpdateInfo) -> Void)?
+    private var updatePrompted = false
     /// B29 (ADR 0013): opens whose send waits for the engine's answer, by openId: sends still out, and the
     /// screen note to send once the last one is answered. Guarded by `lock`.
     private var openSends: [String: (count: Int, waiting: [() -> Void])] = [:]
@@ -368,6 +377,11 @@ public final class StraitLinks {
         let finish = { [self] in
             flush(completion: nil)
             deliver { completion?() }
+        }
+        // F43-1 (B30): the link the update gate kept, once the app is new enough (within 24 h). Cleared first
+        // (a clear that did not stick delivers nothing): one delivery ever. Then the launch link as usual.
+        if let due = takeKeptUpdateLink() {
+            handleUrl(due, appState: .closed, firstLaunch: false, completion: nil)
         }
         if let initial = initialURL {
             // Opened by a link on first launch = the user's intent right now: no
@@ -419,6 +433,7 @@ public final class StraitLinks {
             withLock { userId = nil; lastLinkOpen = nil }
             // Opting out also deletes what was saved to send later.
             locked(tapLock) { config.storage.setItem(Self.tapKey, "") }
+            locked(updateLinkLock) { config.storage.setItem(Self.updateLinkKey, "") }
             return serial { [self] done in
                 writeQueue([])
                 done()
@@ -572,6 +587,13 @@ public final class StraitLinks {
         return StraitSubscription { [weak self] in
             self?.withLock { self?.listeners.removeAll { $0.0 == token } }
         }
+    }
+
+    /// A link needs a newer app (the minimum set on the dashboard Apps page): the link is not sent to `onLink`
+    /// and this runs instead of the SDK's update sheet, for every such link. nil = the SDK's sheet (once per
+    /// launch). The link is kept for a day and delivered on the first `start()` after the update (B30).
+    public func onUpdateRequired(_ handler: ((AppUpdateInfo) -> Void)?) {
+        withLock { updateHandler = handler }
     }
 
     /// A link just arrived and is being resolved (for a loading state).
@@ -769,6 +791,24 @@ public final class StraitLinks {
 
     /// Remember the tap of an attributed open (B15), or forget the older one
     /// when this newer attributed open has no tap id the SDK knows.
+    /// F43-1: save the link the update gate withheld (the newest wins). Checked under the lock: nothing while off.
+    private func keepUpdateLink(url: String, minVersion: String) {
+        guard let value = keptUpdateLinkValue(url: url, at: config.now(), minVersion: minVersion) else { return }
+        locked(updateLinkLock) { if isEnabled { config.storage.setItem(Self.updateLinkKey, value) } }
+    }
+
+    /// F43-1: the kept link when it is due now, after clearing it; clears an expired or invalid one. Nil while off.
+    private func takeKeptUpdateLink() -> String? {
+        locked(updateLinkLock) {
+            guard isEnabled, let stored = config.storage.getItem(Self.updateLinkKey), !stored.isEmpty else { return nil }
+            let now = config.now()
+            let due = pendingUpdateLinkDue(stored, appVersion: config.appVersion, now: now)
+            guard due != nil || keptUpdateLink(stored, now: now) == nil else { return nil }
+            config.storage.setItem(Self.updateLinkKey, "")
+            return (config.storage.getItem(Self.updateLinkKey) ?? "").isEmpty ? due : nil
+        }
+    }
+
     private func noteTap(_ clickId: String?, at: Double) {
         // Checked under the lock: a reply that lands after setEnabled(false) keeps no tap.
         locked(tapLock) { if isEnabled { config.storage.setItem(Self.tapKey, clickId.map { rememberTap($0, at: at) } ?? "") } }
@@ -789,26 +829,26 @@ public final class StraitLinks {
         let platform = config.platform
         let on = isEnabled
         announce(LinkStart(id: id, kind: .direct, appState: appState, rawUrl: raw, at: t0))
-        let done = { [self] (route: LinkRoute, matched: Bool, reason: String?, dest: Destination, linkId: String?) in
+        let done = { [self] (route: LinkRoute, matched: Bool, reason: String?, dest: Destination, linkId: String?, reply: [String: Any]?) in
             let e = emit(LinkEvent(
                 id: id, kind: .direct, route: route, appState: appState, matched: matched, reason: reason,
                 rawUrl: raw, url: dest.url, path: dest.path, params: dest.params, linkId: linkId,
-                ms: config.now() - t0, at: t0
+                ms: config.now() - t0, at: t0, appUpdate: replyAppUpdate(reply, os: "ios")
             ))
             completion?(e)
         }
         guard let c = classifyUrl(raw, linkHosts: linkHosts) else {
-            return done(.appLink, false, "invalid_url", .none, nil)
+            return done(.appLink, false, "invalid_url", .none, nil, nil)
         }
         // Opted out: ask only where the link goes (/v1/lookup records nothing). Key + host + path, no query;
         // no open report, no tap kept, no retry. An engine without it (404) or no network: "disabled".
         let lookupOnly = { [self] in
             let body: [String: Any] = ["publishableKey": config.publishableKey, "url": String(reportUrl(raw).prefix { $0 != "?" })]
             call("POST", "/v1/lookup", body, lookupOnly: true) { [self] r in
-                guard case let .success(res) = r, res.ok else { return done(.appLink, false, "disabled", .none, nil) }
+                guard case let .success(res) = r, res.ok else { return done(.appLink, false, "disabled", .none, nil, nil) }
                 let matched = (res.json["matched"] as? Bool) == true
                 let reason = matched ? nil : (res.json["reason"] as? String) ?? "disabled"
-                done(.appLink, matched, reason, matched ? destination(res.json["longUrl"] as? String) : .none, res.json["linkId"] as? String)
+                done(.appLink, matched, reason, matched ? destination(res.json["longUrl"] as? String) : .none, res.json["linkId"] as? String, res.json)
             }
         }
         switch c {
@@ -823,7 +863,7 @@ public final class StraitLinks {
                     appVersion: config.appVersion, sdkVersion: config.sdkVersion
                 )))
             }
-            done(route, true, nil, Destination(url: url, path: path, params: params), nil)
+            done(route, true, nil, Destination(url: url, path: path, params: params), nil, nil)
         case .shortLink where !on:
             lookupOnly()
         case .shortLink:
@@ -852,7 +892,7 @@ public final class StraitLinks {
                     var failed = base
                     failed.reason = "network"
                     enqueue(.open(failed))
-                    return done(.appLink, false, "network", .none, nil)
+                    return done(.appLink, false, "network", .none, nil, nil)
                 }
                 let json = res.json
                 let matched = (json["matched"] as? Bool) == true
@@ -866,7 +906,7 @@ public final class StraitLinks {
                     rep.linkId = linkId
                     report(.open(rep))
                 }
-                done(.appLink, matched, reason, matched ? destination(json["longUrl"] as? String) : .none, linkId)
+                done(.appLink, matched, reason, matched ? destination(json["longUrl"] as? String) : .none, linkId, json)
             }
         }
     }
@@ -947,6 +987,7 @@ public final class StraitLinks {
         func finish(_ settingsReply: Result<Reply, Error>, _ r: Result<Reply, Error>) {
             // No answer, 429 or 5xx = try again next launch (reported as 'network').
             var matched = false, reason: String? = "network", dest = Destination.none, linkId: String?, referralCode: String?, match: MatchInfo?
+            var appUpdate: AppUpdateRule?
             var pasteHandoff = false
             if case let .success(first) = settingsReply, !shouldRetryReport(first.status) {
                 pasteHandoff = replyPasteHandoff(first.json)
@@ -959,12 +1000,13 @@ public final class StraitLinks {
                 linkId = res.json["linkId"] as? String
                 referralCode = matched ? replyReferralCode(res.json["referralCode"]) : nil
                 match = matched ? replyMatch(res.json["match"]) : nil
+                appUpdate = replyAppUpdate(res.json, os: "ios")
                 if record && matched { noteTap(replyClickId(res.json["clickId"]), at: t0) }
             }
             completion(LinkEvent(
                 id: id, kind: .deferred, route: .fingerprint, appState: .closed, matched: matched, reason: reason,
                 rawUrl: nil, url: dest.url, path: dest.path, params: dest.params, linkId: linkId,
-                ms: config.now() - t0, at: t0, referralCode: referralCode, match: match
+                ms: config.now() - t0, at: t0, referralCode: referralCode, match: match, appUpdate: appUpdate
             ), pasteHandoff)
         }
         call("POST", "/v1/match", body) { [self] first in
@@ -1177,6 +1219,20 @@ public final class StraitLinks {
     }
 
     private func emit(_ e: LinkEvent) -> LinkEvent {
+        // J15: an app older than the workspace's minimum does not get the link; it is asked to update, once a launch.
+        if e.matched, let rule = e.appUpdate, isTooOld(appVersion: config.appVersion, minVersion: rule.minVersion),
+           let app = config.appVersion {
+            let info = AppUpdateInfo(appVersion: app, minVersion: rule.minVersion, storeUrl: rule.storeUrl, url: e.rawUrl ?? e.url)
+            let (first, hook): (Bool, ((AppUpdateInfo) -> Void)?) = withLock {
+                defer { updatePrompted = true }
+                return (!updatePrompted, updateHandler)
+            }
+            // L43-2: the hook runs for every withheld link; the SDK's own sheet once per launch.
+            if let hook = hook { deliver { hook(info) } } else if first { UpdateSheet.show(info) }
+            // F43-1: kept for a day, delivered on the first start() after the update.
+            if let url = e.url { keepUpdateLink(url: url, minVersion: rule.minVersion) }
+            return e
+        }
         let cbs: [(LinkEvent) -> Void] = withLock {
             events.append(e)
             return listeners.map { $0.1 }

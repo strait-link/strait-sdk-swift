@@ -26,6 +26,7 @@ final class ConformanceTests: XCTestCase {
         XCTAssertEqual(c["ATTRIBUTION_WINDOW_MS"] as? Double, ATTRIBUTION_WINDOW_MS)
         XCTAssertEqual(c["USER_ID_MAX"] as? Int, USER_ID_MAX)
         XCTAssertEqual(c["SCREEN_WINDOW_MS"] as? Double, SCREEN_WINDOW_MS)
+        XCTAssertEqual(c["UPDATE_LINK_TTL_MS"] as? Double, UPDATE_LINK_TTL_MS)
         // RETURN_DAYS and DAY_MS (and the returnNote group, exempt in spec-pin.json): B28 not on this branch.
     }
 
@@ -76,7 +77,18 @@ final class ConformanceTests: XCTestCase {
     }
 
     func testVersion() {
-        XCTAssertEqual(vectors["version"] as? Int, 18)
+        XCTAssertEqual(vectors["version"] as? Int, 19)
+    }
+
+    /// B30 (shared-spec ADR 0014): the link the update gate kept, due after the update within 24 h.
+    func testPendingUpdateLinkDue() throws {
+        for v in try cases("pendingUpdateLinkDue") {
+            let name = v["name"] as? String ?? "?"
+            XCTAssertEqual(
+                pendingUpdateLinkDue(v["stored"] as? String, appVersion: v["appVersion"] as? String, now: try XCTUnwrap(v["now"] as? Double, name)),
+                v["expected"] as? String, name
+            )
+        }
     }
 
     func testEventClickId() throws {
