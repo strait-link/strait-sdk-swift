@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `handlePushOpen(url:launched:)` / `handlePushOpen(urlString:launched:)` (contract B32, shared-spec ADR 0016, engine
+  ADR 0270): call it from `userNotificationCenter(_:didReceive:withCompletionHandler:)` with the push's link. It routes
+  like any link and reports the open with route `push` (`/v1/resolve` for a short link, else `/v1/open`; queued and
+  retried like every open), joined to the link's tap. `LinkRoute.push` is new: an exhaustive `switch` needs that case.
+  Needs an engine with migration 0270 (an older engine records it as `app_link`).
 - `waitForConsent` (contract B31, shared-spec ADR 0015): `StraitLinksConfig(…, waitForConsent: true)` starts the SDK
   switched off until the app calls `setEnabled(true)` after the person agreed (DPDP / GDPR consent first). Until then no
   open reports, events, install matching or clipboard reads; links still route (short links through `/v1/lookup`,
