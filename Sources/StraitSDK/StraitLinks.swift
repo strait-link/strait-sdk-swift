@@ -190,6 +190,11 @@ public struct StraitLinksConfig {
     /// `StraitLinks.sdkVersion`, e.g. `"capacitor/0.4.3"` (contract B25), so support can tell a wrapper's app
     /// from a native one. Same rule as `appVersion`; nil or unusable = this SDK's version. Apps leave it nil.
     public var sdkVersion: String?
+    /// GAP-3 (engine ADR 0264): Apple Search Ads. Return iOS's AdServices token and the SDK sends it with the
+    /// install, so Strait can ask Apple whether Search Ads brought it (campaign, ad group, keyword). Called once, on the
+    /// install's first launch, off the main thread: `asaToken: { try? AAAttribution.attributionToken() }`
+    /// (`import AdServices`, iOS 14.3+). The SDK does not import AdServices itself. Default: not sent.
+    public var asaToken: () -> String?
 
     public init(
         publishableKey: String,
@@ -207,7 +212,8 @@ public struct StraitLinksConfig {
         deviceClass: String? = currentDeviceClass(),
         installTime: @escaping () -> Double? = { StraitLinksConfig.markerInstallTime() },
         appVersion: String? = currentAppVersion(),
-        sdkVersion: String? = nil
+        sdkVersion: String? = nil,
+        asaToken: @escaping () -> String? = { nil }
     ) {
         self.publishableKey = publishableKey
         self.endpoint = endpoint
@@ -225,6 +231,7 @@ public struct StraitLinksConfig {
         self.installTime = installTime
         self.appVersion = appVersion
         self.sdkVersion = sdkVersion
+        self.asaToken = asaToken
     }
 
     /// The default `installTime` (contract B6a): the creation time, in whole ms, of the marker
@@ -905,6 +912,7 @@ public final class StraitLinks {
             body["openId"] = id
             body["at"] = Int64(t0) // whole ms, like the other SDKs
             addVersions(&body, appVersion: config.appVersion, sdkVersion: config.sdkVersion)
+            if let token = asaTokenField(config.asaToken()) { body["asaToken"] = token } // GAP-3: only with the install
         } else {
             body["record"] = false // read only: the engine adds no install, open or webhook
         }
@@ -1270,4 +1278,11 @@ private func destination(_ url: String?) -> Destination {
     guard let url = url else { return .none }
     guard let p = splitUrl(url) else { return Destination(url: url) }
     return Destination(url: url, path: p.path, params: p.params)
+}
+
+/// GAP-3: the AdServices token as sent (`asaToken`): 16 to 4096 characters of base64 text, else not sent.
+func asaTokenField(_ token: String?) -> String? {
+    guard let t = token, (16...4096).contains(t.count),
+          t.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) && $0.isASCII || "+/=_-".unicodeScalars.contains($0) }) else { return nil }
+    return t
 }
