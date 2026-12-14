@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- iPhone ad measurement (V13 GAP-4, docs/adr/0003-conversion-values.md, engine ADR 0272):
+  `StraitLinks.updateConversionValue(_ fine:coarse:lockWindow:completion:)` calls AdAttributionKit (iOS 17.4+) and
+  SKAdNetwork (16.1+ with coarse value and lock, 15.4 / 14.0 fine only) for the running iOS version. `StraitCoarseValue`,
+  `StraitConversionError`. Sends nothing to Strait.
 - Uninstall tracking (contract B33, shared-spec ADR 0017, engine ADR 0271; off until the workspace turns it on):
   `setPushToken(_ deviceToken: Data)` (or a hex `String`) sends the APNs token to `POST /v1/push-token` with the
   install tap, at most once a day or when it changes, never while opted out; `setEnabled(false)` asks the engine to
