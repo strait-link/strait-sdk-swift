@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Uninstall tracking (contract B33, shared-spec ADR 0017, engine ADR 0271; off until the workspace turns it on):
+  `setPushToken(_ deviceToken: Data)` (or a hex `String`) sends the APNs token to `POST /v1/push-token` with the
+  install tap, at most once a day or when it changes, never while opted out; `setEnabled(false)` asks the engine to
+  forget it (`forget: true`). `StraitLinks.isUninstallCheck(userInfo)` / `uninstallCheckKey` mark the daily silent push.
 - `handlePushOpen(url:launched:)` / `handlePushOpen(urlString:launched:)` (contract B32, shared-spec ADR 0016, engine
   ADR 0270): call it from `userNotificationCenter(_:didReceive:withCompletionHandler:)` with the push's link. It routes
   like any link and reports the open with route `push` (`/v1/resolve` for a short link, else `/v1/open`; queued and
