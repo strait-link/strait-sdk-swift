@@ -243,6 +243,28 @@ strait.compareFingerprint { json in }  // engine's app-vs-browser comparison
 strait.checkDeferred { event in }      // re-run the deferred check (debugging)
 ```
 
+### Opens from push notifications (`handlePushOpen`, contract B32)
+
+Put a Strait link in your push payload (for example `"strait_link": "https://<your-handle>.strait.link/cart?utm_source=push"`)
+and, when the person taps the notification, hand that link to Strait instead of opening it yourself:
+
+```swift
+func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                            withCompletionHandler completionHandler: @escaping () -> Void) {
+    if let link = response.notification.request.content.userInfo["strait_link"] as? String {
+        strait.handlePushOpen(urlString: link, launched: !appWasRunning) // your own flag, set once the first scene is active
+    }
+    completionHandler()
+}
+```
+
+It routes like any link (your `onLink` callback gets it, with `route == .push`), and Strait records the app open as a
+push open joined to the link's tap, so push campaigns show up in your dashboard next to every other link, and later
+`trackEvent` revenue joins that tap. `launched: true` says the tap launched the app (it was closed). Any push provider works (APNs, FCM, OneSignal): only
+the link matters. Call it for the notification's link only, not `handle(url:)` as well, or the open counts twice.
+Nothing is sent while switched off (the link still routes). `LinkRoute` gains `.push`: an exhaustive `switch` on it
+needs that case.
+
 ### Your user on events (`setUserId`)
 
 ```swift
@@ -520,9 +542,49 @@ A `LinkStart` with the same `id` fires first, before any network call.
 
 ## User consent / opt-out
 
-If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `strait.setEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled` reads it.
+If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), create the client with `waitForConsent: true` and call `strait.setEnabled(true)` when the person agrees (contract B31):
+
+```swift
+let strait = StraitLinks(StraitLinksConfig(publishableKey: key, endpoint: endpoint, waitForConsent: true))
+strait.start(initialURL: launchURL)                        // nothing about the device is sent yet
+onConsentAnswer { agreed in strait.setEnabled(agreed) }    // your consent screen; kept across launches
+```
+
+Until the answer, the SDK behaves exactly as switched off (below), and the first-launch install check waits: `setEnabled(true)` runs it then, so a person who agrees on the first screen still gets the deferred link. The answer is stored, so later launches start with it, and `setEnabled(false)` records a refusal or a withdrawal. Without `waitForConsent` the SDK starts on, and you can call `strait.setEnabled(false)` yourself; while off Strait sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled` reads it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `matched: false, reason: "disabled"`. Whether you need consent, and for what, is a question for your own legal advice.
 The legacy `Strait.resolveDeferredLink` honours the same switch: it reads it from the same storage (default `UserDefaults.standard`; pass `storage:` if you give `StraitLinks` another one), and while off it sends nothing (no install) and returns `.none`.
+
+## Uninstall tracking (off by default)
+
+Strait can tell you which installs were removed, per link and campaign, through the `app.uninstalled` webhook. It is off until a workspace owner or admin turns it on with your APNs auth key (`PUT /v1/uninstall-tracking`: the `.p8` key, key id, team id, bundle id). Then register for remote notifications every launch (silent pushes need no permission prompt) and pass the device token:
+
+```swift
+// application(_:didFinishLaunchingWithOptions:)
+UIApplication.shared.registerForRemoteNotifications()
+
+func application(_ app: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    strait.setPushToken(deviceToken)
+}
+
+func application(_ app: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                 fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+    if StraitLinks.isUninstallCheck(userInfo) { return done(.noData) } // Strait's daily silent check
+    // your own pushes
+}
+```
+
+The app needs the Push Notifications capability (Background Modes > Remote notifications is optional). The SDK sends the token at most once a day (or when it changes) with the install's tap, never while opted out; `setEnabled(false)` asks Strait to forget it. Strait then sends one background push a day (`content-available` only, nothing shown); when Apple answers that the app is gone, the webhook goes out. Expect a delay of one to several days.
+
+## iPhone ad measurement: SKAdNetwork / AdAttributionKit
+
+If you run paid ads on iPhone (Meta, Google, TikTok, Apple Search Ads), set Apple's conversion value as people do things in your app. One call picks the right Apple API for the iOS version (AdAttributionKit on iOS 17.4+ and SKAdNetwork on 14.0+; both on 17.4+, as Apple asks):
+
+```swift
+StraitLinks.updateConversionValue(0, coarse: .low)                        // first launch: starts the window
+StraitLinks.updateConversionValue(42, coarse: .high, lockWindow: true)    // first purchase: lock it, postback goes sooner
+```
+
+`fine` is 0 to 63; `coarse` is what Apple reports when the campaign is too small for the fine value. Nothing is sent to Strait by this call (Apple keeps the value in its signed postback, and ignores the call when no ad led to the install). To see the winning postbacks in Strait, add both keys to your app's Info.plist with the value `https://strait.link`: `NSAdvertisingAttributionReportEndpoint` (SKAdNetwork) and `AttributionCopyEndpoint` (under `AdAttributionKit`). Strait checks Apple's signature, files them under the workspace whose App Store id matches the app (set it in Apps settings) and sends them to your `ad.postback` webhook.
 
 ## Behaviours (shared-spec/SDK-CONTRACT.md)
 

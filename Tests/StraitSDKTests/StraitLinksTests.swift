@@ -92,7 +92,7 @@ final class Harness {
     init(_ engine: FakeEngine, storage: MemoryStorage = MemoryStorage(), linkHosts: [String] = [],
          pasteboard: SpyPasteboard = SpyPasteboard(), platform: String = "ios", deviceClass: String? = nil,
          installTime: @escaping () -> Double? = { nil }, appVersion: String? = nil, sdkVersion: String? = nil,
-         asaToken: @escaping () -> String? = { nil }) {
+         waitForConsent: Bool = false, asaToken: @escaping () -> String? = { nil }) {
         self.engine = engine
         self.pasteboard = pasteboard
         self.storage = storage
@@ -102,7 +102,7 @@ final class Harness {
             publishableKey: PK, endpoint: ENDPOINT, linkHosts: linkHosts, storage: storage, transport: engine,
             now: { clock.t }, device: { device }, platform: platform, callbackQueue: nil, observeLifecycle: false,
             pasteboard: pasteboard, deviceClass: deviceClass, installTime: installTime, appVersion: appVersion,
-            sdkVersion: sdkVersion, asaToken: asaToken
+            sdkVersion: sdkVersion, waitForConsent: waitForConsent, asaToken: asaToken
         ))
         strait.onLink { [unowned self] in self.events.append($0) }
     }

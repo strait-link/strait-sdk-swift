@@ -33,13 +33,16 @@ public enum Strait {
     /// returns `.none` on any error. The server adds the observed IP.
     /// `storage`: the one `StraitLinks` uses (same default), so its opt-out switch
     /// (`setEnabled(false)`, kept as `strait.enabled`) is honoured: while off this
-    /// sends nothing (no install) and returns `.none`.
+    /// sends nothing (no install) and returns `.none`. `waitForConsent`: as for `StraitLinksConfig`, no
+    /// answer stored yet = nothing is sent (B31).
     public static func resolveDeferredLink(
         _ config: StraitConfig,
         session: URLSession = .shared,
-        storage: StraitStorage = UserDefaultsStorage()
+        storage: StraitStorage = UserDefaultsStorage(),
+        waitForConsent: Bool = false
     ) async -> MatchResult {
-        guard storage.getItem(StraitLinks.enabledKey) != "0" else { return .none } // opted out (ADR 0001)
+        let enabled = storage.getItem(StraitLinks.enabledKey)
+        guard enabled != "0", enabled != nil || !waitForConsent else { return .none } // opted out (ADR 0001), or no consent yet
         let device = collectDevice()
         let base = config.endpoint.hasSuffix("/") ? String(config.endpoint.dropLast()) : config.endpoint
         guard let url = URL(string: "\(base)/v1/match") else { return .none }
