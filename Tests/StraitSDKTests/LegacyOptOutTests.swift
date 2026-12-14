@@ -41,4 +41,10 @@ final class LegacyOptOutTests: XCTestCase {
         XCTAssertTrue(r.matched)
         XCTAssertEqual(Recorder.paths, ["/v1/match"])
     }
+
+    func testWaitForConsentWithNoAnswerSendsNothing() async {
+        let r = await Strait.resolveDeferredLink(config, session: session, storage: MemoryStorage(), waitForConsent: true)
+        XCTAssertEqual(r, .none)
+        XCTAssertEqual(Recorder.paths, [])
+    }
 }

@@ -13,6 +13,8 @@ public enum LinkRoute: String, Equatable, Decodable {
     case fingerprint
     /// A deferred link claimed from the clipboard boost's handoff link (B19).
     case clipboard
+    /// The app opened from a push notification that carried the link (`StraitLinks.handlePushOpen`, B32).
+    case push
 }
 
 /// What the app was doing when the link arrived.

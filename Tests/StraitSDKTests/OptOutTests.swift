@@ -180,4 +180,36 @@ final class OptOutTests: XCTestCase {
         XCTAssertEqual(track(h, "purchase", eventId: "ord_2"), true)
         XCTAssertTrue(h.engine.calls.map(\.path).contains("/v1/event"))
     }
+
+    // B31 (shared-spec ADR 0015): waitForConsent = off until the app says the person agreed.
+
+    func testWaitForConsentSendsNothingUntilTheAnswerAndLinksStillRoute() {
+        let s = MemoryStorage()
+        let h = Harness(FakeEngine(engineRoutes), storage: s, waitForConsent: true)
+        XCTAssertFalse(h.strait.isEnabled)
+        h.start()
+        h.strait.handle(urlString: "acme://product/42")
+        XCTAssertEqual(track(h, "purchase", eventId: "ord_1"), false)
+        XCTAssertEqual(h.engine.calls.map(\.path), [])
+        XCTAssertTrue(h.events.contains { $0.matched && $0.rawUrl == "acme://product/42" })
+        XCTAssertEqual(s.getItem("strait.deferredChecked") ?? "", "", "the check waits for the answer")
+    }
+
+    func testWaitForConsentSetEnabledTrueIsTheConsentAndIsKept() {
+        let s = MemoryStorage()
+        let h = Harness(FakeEngine(engineRoutes), storage: s, waitForConsent: true)
+        h.start()
+        XCTAssertEqual(h.engine.calls.map(\.path), [])
+        h.strait.setEnabled(true)
+        XCTAssertTrue(h.engine.calls.map(\.path).contains("/v1/match"))
+        XCTAssertEqual(s.getItem("strait.enabled"), "1")
+        XCTAssertTrue(Harness(FakeEngine(engineRoutes), storage: s, waitForConsent: true).strait.isEnabled, "next launch")
+    }
+
+    func testWaitForConsentKeepsARefusalAndWithoutTheOptionStartsOn() {
+        let s = MemoryStorage()
+        Harness(FakeEngine(engineRoutes), storage: s, waitForConsent: true).strait.setEnabled(false)
+        XCTAssertFalse(Harness(FakeEngine(engineRoutes), storage: s, waitForConsent: true).strait.isEnabled)
+        XCTAssertTrue(Harness(FakeEngine(engineRoutes)).strait.isEnabled)
+    }
 }

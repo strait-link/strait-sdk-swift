@@ -243,6 +243,28 @@ strait.compareFingerprint { json in }  // engine's app-vs-browser comparison
 strait.checkDeferred { event in }      // re-run the deferred check (debugging)
 ```
 
+### Opens from push notifications (`handlePushOpen`, contract B32)
+
+Put a Strait link in your push payload (for example `"strait_link": "https://<your-handle>.strait.link/cart?utm_source=push"`)
+and, when the person taps the notification, hand that link to Strait instead of opening it yourself:
+
+```swift
+func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                            withCompletionHandler completionHandler: @escaping () -> Void) {
+    if let link = response.notification.request.content.userInfo["strait_link"] as? String {
+        strait.handlePushOpen(urlString: link, launched: !appWasRunning) // your own flag, set once the first scene is active
+    }
+    completionHandler()
+}
+```
+
+It routes like any link (your `onLink` callback gets it, with `route == .push`), and Strait records the app open as a
+push open joined to the link's tap, so push campaigns show up in your dashboard next to every other link, and later
+`trackEvent` revenue joins that tap. `launched: true` says the tap launched the app (it was closed). Any push provider works (APNs, FCM, OneSignal): only
+the link matters. Call it for the notification's link only, not `handle(url:)` as well, or the open counts twice.
+Nothing is sent while switched off (the link still routes). `LinkRoute` gains `.push`: an exhaustive `switch` on it
+needs that case.
+
 ### Your user on events (`setUserId`)
 
 ```swift
@@ -520,7 +542,15 @@ A `LinkStart` with the same `id` fires first, before any network call.
 
 ## User consent / opt-out
 
-If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `strait.setEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled` reads it.
+If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), create the client with `waitForConsent: true` and call `strait.setEnabled(true)` when the person agrees (contract B31):
+
+```swift
+let strait = StraitLinks(StraitLinksConfig(publishableKey: key, endpoint: endpoint, waitForConsent: true))
+strait.start(initialURL: launchURL)                        // nothing about the device is sent yet
+onConsentAnswer { agreed in strait.setEnabled(agreed) }    // your consent screen; kept across launches
+```
+
+Until the answer, the SDK behaves exactly as switched off (below), and the first-launch install check waits: `setEnabled(true)` runs it then, so a person who agrees on the first screen still gets the deferred link. The answer is stored, so later launches start with it, and `setEnabled(false)` records a refusal or a withdrawal. Without `waitForConsent` the SDK starts on, and you can call `strait.setEnabled(false)` yourself; while off Strait sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled` reads it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `matched: false, reason: "disabled"`. Whether you need consent, and for what, is a question for your own legal advice.
 The legacy `Strait.resolveDeferredLink` honours the same switch: it reads it from the same storage (default `UserDefaults.standard`; pass `storage:` if you give `StraitLinks` another one), and while off it sends nothing (no install) and returns `.none`.
 
