@@ -243,6 +243,28 @@ strait.compareFingerprint { json in }  // engine's app-vs-browser comparison
 strait.checkDeferred { event in }      // re-run the deferred check (debugging)
 ```
 
+### Opens from push notifications (`handlePushOpen`, contract B32)
+
+Put a Strait link in your push payload (for example `"strait_link": "https://<your-handle>.strait.link/cart?utm_source=push"`)
+and, when the person taps the notification, hand that link to Strait instead of opening it yourself:
+
+```swift
+func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                            withCompletionHandler completionHandler: @escaping () -> Void) {
+    if let link = response.notification.request.content.userInfo["strait_link"] as? String {
+        strait.handlePushOpen(urlString: link, launched: !appWasRunning) // your own flag, set once the first scene is active
+    }
+    completionHandler()
+}
+```
+
+It routes like any link (your `onLink` callback gets it, with `route == .push`), and Strait records the app open as a
+push open joined to the link's tap, so push campaigns show up in your dashboard next to every other link, and later
+`trackEvent` revenue joins that tap. `launched: true` says the tap launched the app (it was closed). Any push provider works (APNs, FCM, OneSignal): only
+the link matters. Call it for the notification's link only, not `handle(url:)` as well, or the open counts twice.
+Nothing is sent while switched off (the link still routes). `LinkRoute` gains `.push`: an exhaustive `switch` on it
+needs that case.
+
 ### Your user on events (`setUserId`)
 
 ```swift

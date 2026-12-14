@@ -449,6 +449,19 @@ public final class StraitLinks {
         handleUrl(urlString, appState: appState, firstLaunch: false, completion: nil)
     }
 
+    /// The person tapped a push notification that carries a link (contract B32): call this from
+    /// `userNotificationCenter(_:didReceive:withCompletionHandler:)` with that link (a Strait short link, or any
+    /// link your app routes), instead of opening it. It routes like any link (`onLink`) and Strait records the
+    /// app open with route `push`, joined to the link's tap. `launched`: the tap launched the app (it was closed).
+    public func handlePushOpen(url: URL, launched: Bool = false) {
+        handlePushOpen(urlString: url.absoluteString, launched: launched)
+    }
+
+    public func handlePushOpen(urlString: String, launched: Bool = false) {
+        let appState = launched ? .closed : withLock { tracker.classify(config.now()) }
+        handleUrl(urlString, appState: appState, firstLaunch: false, push: true, completion: nil)
+    }
+
     /// Universal Link via `NSUserActivity`. Returns false when the activity
     /// isn't a web link (nothing to handle).
     @discardableResult
@@ -755,8 +768,10 @@ public final class StraitLinks {
         }
     }
 
-    private func handleUrl(_ raw: String, appState: AppStateAtLink, firstLaunch: Bool, completion: ((LinkEvent) -> Void)?) {
+    private func handleUrl(_ raw: String, appState: AppStateAtLink, firstLaunch: Bool, push: Bool = false, completion: ((LinkEvent) -> Void)?) {
         withLock { directArrived = true }
+        // B32: an open from a push notification keeps the route `push` wherever the OS route would go.
+        let linkRoute: LinkRoute = push ? .push : .appLink
         let t0 = config.now()
         let id = newOpenId(t0)
         let platform = config.platform
@@ -771,21 +786,22 @@ public final class StraitLinks {
             completion?(e)
         }
         guard let c = classifyUrl(raw, linkHosts: linkHosts) else {
-            return done(.appLink, false, "invalid_url", .none, nil)
+            return done(linkRoute, false, "invalid_url", .none, nil)
         }
         // Opted out: ask only where the link goes (/v1/lookup records nothing). Key + host + path, no query;
         // no open report, no tap kept, no retry. An engine without it (404) or no network: "disabled".
         let lookupOnly = { [self] in
             let body: [String: Any] = ["publishableKey": config.publishableKey, "url": String(reportUrl(raw).prefix { $0 != "?" })]
             call("POST", "/v1/lookup", body, lookupOnly: true) { [self] r in
-                guard case let .success(res) = r, res.ok else { return done(.appLink, false, "disabled", .none, nil) }
+                guard case let .success(res) = r, res.ok else { return done(linkRoute, false, "disabled", .none, nil) }
                 let matched = (res.json["matched"] as? Bool) == true
                 let reason = matched ? nil : (res.json["reason"] as? String) ?? "disabled"
-                done(.appLink, matched, reason, matched ? destination(res.json["longUrl"] as? String) : .none, res.json["linkId"] as? String)
+                done(linkRoute, matched, reason, matched ? destination(res.json["longUrl"] as? String) : .none, res.json["linkId"] as? String)
             }
         }
         switch c {
-        case let .destination(route, url, path, params, clickId):
+        case let .destination(osRoute, url, path, params, clickId):
+            let route = push ? .push : osRoute
             // Navigation never waits for the report (none while opted out).
             if on {
                 if let clickId = clickId { noteTap(clickId, at: t0, install: firstLaunch) }
@@ -804,7 +820,7 @@ public final class StraitLinks {
             // B18: only host + path (+ utm_source) leave the device or reach storage.
             let reported = reportUrl(raw)
             let base = OpenReport(
-                openId: id, kind: .direct, route: .appLink, appState: appState, platform: platform, url: reported,
+                openId: id, kind: .direct, route: linkRoute, appState: appState, platform: platform, url: reported,
                 clickId: nil, linkId: nil, matched: false, reason: nil, firstLaunch: firstLaunch, at: t0,
                 appVersion: config.appVersion, sdkVersion: config.sdkVersion
             )
@@ -812,6 +828,7 @@ public final class StraitLinks {
                 "publishableKey": config.publishableKey, "url": reported, "platform": platform,
                 "openId": id, "appState": appState.rawValue, "firstLaunch": firstLaunch, "at": Int64(t0),
             ]
+            if push { body["route"] = LinkRoute.push.rawValue }
             if let dc = config.deviceClass { body["deviceClass"] = dc }
             addVersions(&body, appVersion: config.appVersion, sdkVersion: config.sdkVersion)
             call("POST", "/v1/resolve", body) { [self] r in
@@ -821,7 +838,7 @@ public final class StraitLinks {
                     var failed = base
                     failed.reason = "network"
                     enqueue(.open(failed))
-                    return done(.appLink, false, "network", .none, nil)
+                    return done(linkRoute, false, "network", .none, nil)
                 }
                 let json = res.json
                 let matched = (json["matched"] as? Bool) == true
@@ -835,7 +852,7 @@ public final class StraitLinks {
                     rep.linkId = linkId
                     report(.open(rep))
                 }
-                done(.appLink, matched, reason, matched ? destination(json["longUrl"] as? String) : .none, linkId)
+                done(linkRoute, matched, reason, matched ? destination(json["longUrl"] as? String) : .none, linkId)
             }
         }
     }
