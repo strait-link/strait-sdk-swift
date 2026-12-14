@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- iPhone ad measurement (V13 GAP-4, docs/adr/0003-conversion-values.md, engine ADR 0272):
+  `StraitLinks.updateConversionValue(_ fine:coarse:lockWindow:completion:)` calls AdAttributionKit (iOS 17.4+) and
+  SKAdNetwork (16.1+ with coarse value and lock, 15.4 / 14.0 fine only) for the running iOS version. `StraitCoarseValue`,
+  `StraitConversionError`. Sends nothing to Strait.
 - "Came back" notes (contract B28, shared-spec ADR 0012): the SDK keeps the tap id of the link that brought the
   install (`strait.installTap`, written once by the install's first open) and sends at most three notes per install,
   ever: on day 1, 7 and 30 after the install, the first time the app starts or comes to the front that day

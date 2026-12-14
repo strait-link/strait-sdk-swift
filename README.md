@@ -524,6 +524,17 @@ If your app asks for consent first (for example under India's DPDP Act or a GDPR
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `matched: false, reason: "disabled"`. Whether you need consent, and for what, is a question for your own legal advice.
 The legacy `Strait.resolveDeferredLink` honours the same switch: it reads it from the same storage (default `UserDefaults.standard`; pass `storage:` if you give `StraitLinks` another one), and while off it sends nothing (no install) and returns `.none`.
 
+## iPhone ad measurement: SKAdNetwork / AdAttributionKit
+
+If you run paid ads on iPhone (Meta, Google, TikTok, Apple Search Ads), set Apple's conversion value as people do things in your app. One call picks the right Apple API for the iOS version (AdAttributionKit on iOS 17.4+ and SKAdNetwork on 14.0+; both on 17.4+, as Apple asks):
+
+```swift
+StraitLinks.updateConversionValue(0, coarse: .low)                        // first launch: starts the window
+StraitLinks.updateConversionValue(42, coarse: .high, lockWindow: true)    // first purchase: lock it, postback goes sooner
+```
+
+`fine` is 0 to 63; `coarse` is what Apple reports when the campaign is too small for the fine value. Nothing is sent to Strait by this call (Apple keeps the value in its signed postback, and ignores the call when no ad led to the install). To see the winning postbacks in Strait, add both keys to your app's Info.plist with the value `https://strait.link`: `NSAdvertisingAttributionReportEndpoint` (SKAdNetwork) and `AttributionCopyEndpoint` (under `AdAttributionKit`). Strait checks Apple's signature, files them under the workspace whose App Store id matches the app (set it in Apps settings) and sends them to your `ad.postback` webhook.
+
 ## Behaviours (shared-spec/SDK-CONTRACT.md)
 
 | # | Status |
