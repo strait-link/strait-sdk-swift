@@ -190,6 +190,10 @@ public struct StraitLinksConfig {
     /// `StraitLinks.sdkVersion`, e.g. `"capacitor/0.4.3"` (contract B25), so support can tell a wrapper's app
     /// from a native one. Same rule as `appVersion`; nil or unusable = this SDK's version. Apps leave it nil.
     public var sdkVersion: String?
+    /// Consent first (contract B31, shared-spec ADR 0015): true = no answer stored yet reads as off, so
+    /// nothing about the device or the person is sent until the app calls `setEnabled(true)` after the person
+    /// agreed (DPDP / GDPR). The answer is kept in `storage`. Default false: on until `setEnabled(false)`.
+    public var waitForConsent: Bool
 
     public init(
         publishableKey: String,
@@ -207,7 +211,8 @@ public struct StraitLinksConfig {
         deviceClass: String? = currentDeviceClass(),
         installTime: @escaping () -> Double? = { StraitLinksConfig.markerInstallTime() },
         appVersion: String? = currentAppVersion(),
-        sdkVersion: String? = nil
+        sdkVersion: String? = nil,
+        waitForConsent: Bool = false
     ) {
         self.publishableKey = publishableKey
         self.endpoint = endpoint
@@ -225,6 +230,7 @@ public struct StraitLinksConfig {
         self.installTime = installTime
         self.appVersion = appVersion
         self.sdkVersion = sdkVersion
+        self.waitForConsent = waitForConsent
     }
 
     /// The default `installTime` (contract B6a): the creation time, in whole ms, of the marker
@@ -392,15 +398,20 @@ public final class StraitLinks {
 
     // MARK: Opt-out
 
-    /// The opt-out switch's current value (see `setEnabled`). Default true.
-    public var isEnabled: Bool { config.storage.getItem(Self.enabledKey) != "0" }
+    /// The opt-out switch's current value (see `setEnabled`). Default true; false until the answer with
+    /// `waitForConsent` (B31).
+    public var isEnabled: Bool {
+        guard let v = config.storage.getItem(Self.enabledKey) else { return !config.waitForConsent }
+        return v != "0"
+    }
 
     /// Opt-out switch for consent flows (default on, kept in `storage` across launches). Off: no
     /// open reports, no events, no deferred or clipboard matching, nothing remembered; reports saved
     /// earlier and the remembered tap are deleted. A link that carries its own destination still
     /// reaches `onLink`; a short link is looked up through /v1/lookup, which records nothing (no tap,
     /// no open, no tap id), so it still routes (`reason: "disabled"` only if that lookup fails). Back on: sending resumes, and a first-launch check skipped while off
-    /// runs now. `completion` runs on the callback queue when that work is done.
+    /// runs now. `completion` runs on the callback queue when that work is done. With
+    /// `waitForConsent`, `setEnabled(true)` is the consent call (B31).
     public func setEnabled(_ enabled: Bool, completion: (() -> Void)? = nil) {
         config.storage.setItem(Self.enabledKey, enabled ? "1" : "0")
         guard enabled else {
