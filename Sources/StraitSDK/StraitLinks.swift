@@ -281,6 +281,10 @@ public final class StraitLinks {
     /// The tap id of the link that brought this install, kept once for the day 1 / 7 / 30 "came back"
     /// notes (contract B28): `{"at":<ms>,"clickId":…,"sent":[…]}`.
     public static let installTapKey = "strait.installTap"
+    /// The last push token sent for uninstall tracking (contract B33): `{"at":<ms>,"token":…}`.
+    public static let pushTokenKey = "strait.pushToken"
+    /// The data key of Strait's daily silent push (uninstall tracking, B33).
+    public static let uninstallCheckKey = "strait_uninstall_check"
     /// This SDK's version, sent as `sdkVersion` with every request that records an app open or
     /// install. Equals the newest `## X.Y.Z` in CHANGELOG.md (a test checks it): bump both together.
     public static let sdkVersion = "0.11.8"
@@ -402,9 +406,12 @@ public final class StraitLinks {
     /// no open, no tap id), so it still routes (`reason: "disabled"` only if that lookup fails). Back on: sending resumes, and a first-launch check skipped while off
     /// runs now. `completion` runs on the callback queue when that work is done.
     public func setEnabled(_ enabled: Bool, completion: (() -> Void)? = nil) {
+        // B33: read before the switch flips, so the engine can be asked to forget this phone's push token.
+        let pushed = !enabled && isEnabled ? config.storage.getItem(Self.pushTokenKey) : nil
         config.storage.setItem(Self.enabledKey, enabled ? "1" : "0")
         guard enabled else {
             withLock { userId = nil }
+            if let pushed = pushed, !pushed.isEmpty { forgetPushToken(pushed) }
             // Opting out also deletes what was saved to send later.
             // B28: and the install tap, so this install never sends a "came back" note again.
             locked(tapLock) {
@@ -434,6 +441,51 @@ public final class StraitLinks {
         let field = userIdField(id)
         // The switch is read under the lock, so a concurrent setEnabled(false) can't leave an id behind.
         withLock { userId = isEnabled ? field : nil }
+    }
+
+    // MARK: Uninstall tracking (B33)
+
+    /// Uninstall tracking (contract B33, off until your workspace turns it on): pass the APNs device token from
+    /// `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)` every launch (call
+    /// `UIApplication.shared.registerForRemoteNotifications()`; silent pushes need no notification permission).
+    /// Sent at most once a day or when it changes, with the install's tap, never while opted out. Strait then
+    /// sends one silent push a day: check it with `StraitLinks.isUninstallCheck(userInfo)` and do nothing for it.
+    public func setPushToken(_ deviceToken: Data, completion: (() -> Void)? = nil) {
+        setPushToken(apnsTokenHex(deviceToken), completion: completion)
+    }
+
+    /// As `setPushToken(_ deviceToken: Data)`, with the token already in hex (or an FCM token on other platforms).
+    public func setPushToken(_ token: String, completion: (() -> Void)? = nil) {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let platform = config.platform
+        guard !token.isEmpty, platform == "ios" || platform == "android", isEnabled else { return deliver { completion?() } }
+        let now = config.now()
+        let due = pushTokenDue(config.storage.getItem(Self.pushTokenKey), token: token, now: now)
+        guard due.send else { return deliver { completion?() } }
+        var body: [String: Any] = ["publishableKey": config.publishableKey, "platform": platform, "token": token]
+        if let prev = due.previousToken { body["previousToken"] = prev }
+        if let clickId = installTapClickId(config.storage.getItem(Self.installTapKey)) { body["clickId"] = clickId }
+        addVersions(&body, appVersion: config.appVersion, sdkVersion: config.sdkVersion)
+        call("POST", "/v1/push-token", body) { [self] r in
+            // Kept only after the engine took it (and only while still on); a failure retries at the next call.
+            if case .success(let reply) = r, reply.ok, isEnabled { config.storage.setItem(Self.pushTokenKey, pushTokenValue(token, at: now)) }
+            deliver { completion?() }
+        }
+    }
+
+    /// True for Strait's daily uninstall-check silent push (`userInfo` of the remote notification).
+    public static func isUninstallCheck(_ userInfo: [AnyHashable: Any]?) -> Bool {
+        userInfo?[uninstallCheckKey] != nil
+    }
+
+    /// B33: switching off asks the engine to delete the push token (once, best effort) and forgets it here.
+    private func forgetPushToken(_ stored: String) {
+        config.storage.setItem(Self.pushTokenKey, "")
+        guard let d = stored.data(using: .utf8),
+              let token = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["token"] as? String, !token.isEmpty,
+              config.platform == "ios" || config.platform == "android" else { return }
+        let body: [String: Any] = ["publishableKey": config.publishableKey, "platform": config.platform, "token": token, "forget": true]
+        call("POST", "/v1/push-token", body, lookupOnly: true) { _ in } // records nothing: allowed while off
     }
 
     /// A link delivered while the app is running: Universal Link
@@ -1091,7 +1143,8 @@ public final class StraitLinks {
 
     /// JSON over the transport (bodies built with JSONSerialization — B11).
     /// Every engine call goes through here: while opted out nothing leaves the device, except
-    /// `lookupOnly` (/v1/lookup: where a short link goes, recorded nowhere, engine ADR 0083).
+    /// `lookupOnly` (/v1/lookup: where a short link goes, recorded nowhere, engine ADR 0083; and B33's one
+    /// `forget: true` that asks the engine to delete the push token as the person opts out).
     func call(_ method: String, _ path: String, _ body: [String: Any]?, lookupOnly: Bool = false, completion: @escaping (Result<Reply, Error>) -> Void) {
         guard lookupOnly || isEnabled else { return completion(.failure(StraitLinksError.disabled)) }
         guard let url = URL(string: base + path) else { return completion(.failure(StraitLinksError.badEndpoint)) }

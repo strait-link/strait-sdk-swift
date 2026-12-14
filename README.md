@@ -524,6 +524,27 @@ If your app asks for consent first (for example under India's DPDP Act or a GDPR
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `matched: false, reason: "disabled"`. Whether you need consent, and for what, is a question for your own legal advice.
 The legacy `Strait.resolveDeferredLink` honours the same switch: it reads it from the same storage (default `UserDefaults.standard`; pass `storage:` if you give `StraitLinks` another one), and while off it sends nothing (no install) and returns `.none`.
 
+## Uninstall tracking (off by default)
+
+Strait can tell you which installs were removed, per link and campaign, through the `app.uninstalled` webhook. It is off until a workspace owner or admin turns it on with your APNs auth key (`PUT /v1/uninstall-tracking`: the `.p8` key, key id, team id, bundle id). Then register for remote notifications every launch (silent pushes need no permission prompt) and pass the device token:
+
+```swift
+// application(_:didFinishLaunchingWithOptions:)
+UIApplication.shared.registerForRemoteNotifications()
+
+func application(_ app: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    strait.setPushToken(deviceToken)
+}
+
+func application(_ app: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                 fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+    if StraitLinks.isUninstallCheck(userInfo) { return done(.noData) } // Strait's daily silent check
+    // your own pushes
+}
+```
+
+The app needs the Push Notifications capability (Background Modes > Remote notifications is optional). The SDK sends the token at most once a day (or when it changes) with the install's tap, never while opted out; `setEnabled(false)` asks Strait to forget it. Strait then sends one background push a day (`content-available` only, nothing shown); when Apple answers that the app is gone, the webhook goes out. Expect a delay of one to several days.
+
 ## Behaviours (shared-spec/SDK-CONTRACT.md)
 
 | # | Status |

@@ -647,3 +647,34 @@ private let jsTrimSet: CharacterSet = {
 func sha256Hex(_ s: String) -> String {
     SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
 }
+
+/// B33: storage value of the last push token sent (key `strait.pushToken`): `{"at":<epoch ms>,"token":…}`.
+func pushTokenValue(_ token: String, at: Double) -> String {
+    let obj: [String: Any] = ["token": token, "at": at == at.rounded(.down) ? Int64(at) as Any : at]
+    guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+          let s = String(data: data, encoding: .utf8) else { return "" }
+    return s
+}
+
+/// B33: whether `token` should be sent at `now`, and the token it replaces. Sent when it differs from the last
+/// one sent, or that send is 24 hours old or more (at most one request a day keeps the engine's "last seen" fresh).
+func pushTokenDue(_ stored: String?, token: String, now: Double) -> (send: Bool, previousToken: String?) {
+    var last: [String: Any]?
+    if let s = stored, !s.isEmpty, let d = s.data(using: .utf8) { last = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] }
+    let lastToken = (last?["token"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    let at = (last?["at"] as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0.doubleValue }
+    if lastToken != token { return (true, lastToken) }
+    guard let at = at, at.isFinite else { return (true, nil) }
+    return (now < at || now - at >= 86_400_000, nil)
+}
+
+/// B33: the install tap's id from `strait.installTap` (B28), or nil.
+func installTapClickId(_ stored: String?) -> String? {
+    guard let s = stored, !s.isEmpty, let d = s.data(using: .utf8),
+          let id = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["clickId"] as? String,
+          isClickId(id) else { return nil }
+    return id.lowercased()
+}
+
+/// B33: an APNs device token (`didRegisterForRemoteNotificationsWithDeviceToken`) as lower-case hex.
+func apnsTokenHex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
