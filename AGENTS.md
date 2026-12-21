@@ -19,8 +19,8 @@ Info → URL Types. The Apple Team ID and bundle ID must be saved in Dashboard �
 
 ## Keys (the rule agents get wrong most)
 
-- **Publishable key** `st_pub_live_…` (Dashboard → Get started): goes in the app. It is the only key this SDK takes (`publishableKey`).
-- **Secret key** `st_live_…` (Dashboard → Settings → Secret keys): server only. Never put it in an app: anyone can extract it and change your links.
+- **Publishable key** `st_pub_live_…` (your developer page → Keys): goes in the app. It is the only key this SDK takes (`publishableKey`).
+- **Secret key** `st_live_…` (developer page → Keys): server only. Never put it in an app: anyone can extract it and change your links.
 - Never commit either key's real value to this repo, tests or examples. Use placeholders like `st_pub_live_…`.
 
 ## Receive links: the one pattern
@@ -86,7 +86,7 @@ adb shell pm get-app-links <package.name>   # Android only; on iPhone, long-pres
    with `matched: true`. The tap and the open appear in Dashboard → Analytics.
 4. Deferred (iPhone, opt-in): delete the app, tap the link in Safari, then install your build and open it: `onLink`
    fires with `kind == .deferred` and `route == .fingerprint` (device matching on) or `.clipboard` (paste
-   handoff on). The workspace picks these in Dashboard → Settings → iPhone installs (device matching is off by
+   handoff on). The workspace picks these in your developer page → Health (device matching is off by
    default for new workspaces). iPhone install matching is opt-in and an Estimated match.
 
 If links open the browser: a missing SHA-256 (most often the Play App Signing key from Play Console → App

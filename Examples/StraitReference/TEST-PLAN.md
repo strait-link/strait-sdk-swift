@@ -10,7 +10,7 @@ hand and take a screenshot with side button + volume up; name it as given).
 Preconditions (once):
 
 - [ ] `scripts/set-team.sh <TEAM_ID> <BUNDLE_PREFIX>` done; `Config/Local.xcconfig` has the `st_pub_` key.
-- [ ] Dashboard → Settings → App configuration for the workspace on the host: Team ID + bundle ID from `WORKSPACE.md`.
+- [ ] step 2 of your developer page for the workspace on the host: Team ID + bundle ID from `WORKSPACE.md`.
 - [ ] Engine with the runtime choice (`/v1/match` reply carries `ios`, engine 4f5ea06+) and the new AASA format (36e67f6+) is deployed. Until then test01 fails with "Strait answered without the iPhone choice".
 - [ ] `curl -sD - https://<host>/.well-known/apple-app-site-association` → 200, `application/json`, no `location`, `appIDs` = `TEAMID.<prefix>.reference`.
 - [ ] iPhone: Developer Mode on (Settings → Privacy & Security → Developer Mode), unlocked, trusted this Mac; Settings → Developer → Associated Domains Development on (Debug builds then read the AASA directly, no CDN wait).
@@ -36,8 +36,7 @@ Preconditions (once):
 
 ## B. Deferred link, each dashboard combination (installed build, first launch forgotten)
 
-`device-proof.sh` pauses before each run: set Dashboard → Settings → iPhone
-installs, press Enter. Each run types the link into Safari (typed URLs never open
+`device-proof.sh` pauses before each run: set your developer page → Health, press Enter. Each run types the link into Safari (typed URLs never open
 the app), taps **Get the app**, then relaunches the app with the first launch
 forgotten (`STRAIT_RESET=1`).
 
