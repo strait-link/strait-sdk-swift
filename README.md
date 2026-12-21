@@ -31,8 +31,8 @@ A tap opens the exact screen, and every link open and install is recorded in you
 `StraitSDK` (iOS / Swift)
 
 Deferred deep linking for native iOS: the user taps your link, installs, and
-lands on the right screen. On iPhone, **you choose the method** in Dashboard →
-Settings → iPhone installs: **device matching**, **paste handoff** (the
+lands on the right screen. On iPhone, **you choose the method** in your developer page →
+Health: **device matching**, **paste handoff** (the
 clipboard), both, or neither; device matching is off by default for new
 workspaces. The SDK reads your choice from Strait on the first
 launch, so changing it needs no app update. Navigating, not
@@ -67,7 +67,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
   -d '{"publishableKey":"st_pub_live_…","url":"https://<your-handle>.strait.link/summer","platform":"ios"}'
 ```
 
-**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **Dashboard → Get started** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
+**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **your developer page → Keys** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
 
 **3. Wire it.** Create one `StraitLinks` at launch as in [Use](#use--straitlinks-direct--deferred-links-analytics), with your key and link address. The [iPhone quickstart](https://straitlink.in/docs/quick-start/iphone/) adds Associated Domains and a tap test with what the app should print.
 
@@ -76,7 +76,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
 | Feature | Status | Notes |
 |---|---|---|
 | Direct links: Universal Links and custom schemes | ● Live | Tested on a real iPhone (iOS 26), 21 Oct 2026: app open, in the background and closed. |
-| iPhone install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in Dashboard → Settings → iPhone installs: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
+| iPhone install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in your developer page → Health: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
 | Paste button (`StraitPasteButton`, iOS 16+) | Opt-in | Used only when paste handoff is on. Apple's system Paste control in Strait colours; the tap is the consent, so no paste prompt. |
 | Store sheet: the App Store inside your app | New | Keeps the deep link through the install. Needs your app's App Store ID; our own real-iPhone run waits on our App Store listing. |
 | Swift Package Manager | ● Live | From this repo's version tags. |
@@ -290,7 +290,7 @@ can send any `userId`, so treat it as a claim, like revenue sent from the app.
 
 ### iPhone: you choose the deferred-link method
 
-Dashboard → Settings → **iPhone installs** has two switches. You make the choice,
+your developer page → **Health** has two switches. You make the choice,
 and it applies at runtime: on the first launch the SDK asks Strait
 (`POST /v1/match`, whose reply carries `ios: {deviceMatching, pasteHandoff}`) and
 does what that reply says. Nothing is baked into your app build and the SDK never
@@ -466,7 +466,7 @@ strait.start(initialURL: clipURL)   // nil = the normal deferred check
 
 Both targets need the same App Groups capability; the App Clip needs
 `appclips:<your host>` in Associated Domains, and its bundle ID
-(`<app bundle ID>.Clip`) saved in Dashboard → Settings → App configuration, so
+(`<app bundle ID>.Clip`) saved in step 2 of your developer page, so
 your link host's `apple-app-site-association` lists it under `appclips`. A saved
 link is usable for 7 days and handed over once.
 
@@ -474,7 +474,7 @@ link is usable for 7 days and handed over once.
 
 1. Xcode → Signing & Capabilities: your team; **Associated Domains** →
    `applinks:<handle>.strait.link`; your custom scheme under URL Types.
-2. Dashboard → Settings → App configuration: the same Apple Team ID (10
+2. Step 2 of your developer page: the same Apple Team ID (10
    characters, Membership details on developer.apple.com) and bundle ID.
 3. `curl -sD - https://<handle>.strait.link/.well-known/apple-app-site-association`
    answers `200`, `application/json`, no redirect, with `appIDs: ["TEAMID.bundle"]`.
@@ -630,7 +630,7 @@ if result.matched, let url = result.longUrl {
 }
 ```
 
-**Publishable key:** Dashboard → Get started → Publishable key (`st_pub_live_…`).
+**Publishable key:** Your developer page → Keys → Your app key (`st_pub_live_…`).
 It's safe to include in your app. Never put your secret key (`st_live_…`) in an app.
 
 Collects only coarse device fields (screen width, scale, language, timezone);

@@ -16,7 +16,7 @@ What it shows:
 | Links | Universal Links (`applinks:<host>`), warm and cold (UIKit scenes, so a cold start is labelled `closed`), the `straitref://` custom-scheme fallback, the App Clip handoff, every `LinkEvent` |
 | Store sheet | `openStoreSheet`: `SKStoreProductViewController` or `SKOverlay` inside the app, the tap recorded and the deep link kept |
 | Paste | Apple's Paste button (`StraitPasteButton`, no prompt) and the no-prompt clipboard check |
-| Settings | The **live runtime choice** from Strait's `/v1/match` reply (device matching / paste handoff, set in Dashboard → Settings → iPhone installs), this build's App ID and associated domain, and a direct check that the workspace AASA lists this app |
+| Settings | The **live runtime choice** from Strait's `/v1/match` reply (device matching / paste handoff, set in your developer page → Health), this build's App ID and associated domain, and a direct check that the workspace AASA lists this app |
 
 Look: the Strait design system (v5), light and dark, from the SDK's generated `StraitTokens` (internal to the SDK; `project.yml` compiles a copy into the app)
 (`StraitReference/StraitTheme.swift`): warm grounds and card surfaces instead of the system's
@@ -57,7 +57,7 @@ no clipboard. Apple shares an App Group container between an App Clip and its
 full app, and its contents carry over when the full app replaces the App Clip.
 
 For the engine to list the App Clip in the AASA (`appclips`), set the App Clip
-bundle ID in Dashboard → Settings → App configuration (needs migration 0062).
+bundle ID in step 2 of your developer page (needs migration 0062).
 Test without the App Store: iPhone Settings → Developer → Local Experiences
 (register `https://<host>/` for the App Clip bundle ID), or TestFlight's App
 Clip invocations. A link only shows the App Clip card when iOS knows the
