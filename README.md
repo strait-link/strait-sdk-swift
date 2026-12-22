@@ -16,7 +16,7 @@ A tap opens the exact screen, and every link open and install is recorded in you
 <p align="center">
   <a href="https://github.com/strait-link/strait-sdk-swift/tags"><img alt="Latest version" src="https://img.shields.io/github/v/tag/strait-link/strait-sdk-swift?sort=semver&label=version&style=flat-square&labelColor=0F0D0A&color=423B33"></a>
   <a href="https://straitlink.in/platform-status/"><img alt="SDK: Live" src="https://img.shields.io/badge/SDK-live-423B33?style=flat-square&labelColor=0F0D0A"></a>
-  <a href="https://straitlink.in/iphone-status/"><img alt="iPhone links: live · install matching: opt-in" src="https://img.shields.io/badge/iPhone%20links-live%20%C2%B7%20install%20matching%3A%20opt--in-423B33?style=flat-square&labelColor=0F0D0A"></a>
+  <a href="https://straitlink.in/iphone-status/"><img alt="iPhone links: live · install matching: live, off by default" src="https://img.shields.io/badge/iPhone%20links-live%20%C2%B7%20install%20matching%3A%20live%2C%20off%20by%20default-423B33?style=flat-square&labelColor=0F0D0A"></a>
   <a href="https://github.com/strait-link/strait-sdk-swift/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/strait-link/strait-sdk-swift/ci.yml?branch=main&label=CI&style=flat-square&labelColor=0F0D0A"></a>
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-423B33?style=flat-square&labelColor=0F0D0A"></a>
 </p>
@@ -31,8 +31,8 @@ A tap opens the exact screen, and every link open and install is recorded in you
 `StraitSDK` (iOS / Swift)
 
 Deferred deep linking for native iOS: the user taps your link, installs, and
-lands on the right screen. On iPhone, **you choose the method** in Dashboard →
-Settings → iPhone installs: **device matching**, **paste handoff** (the
+lands on the right screen. On iPhone, **you choose the method** in your developer page →
+Health: **device matching**, **paste handoff** (the
 clipboard), both, or neither; device matching is off by default for new
 workspaces. The SDK reads your choice from Strait on the first
 launch, so changing it needs no app update. Navigating, not
@@ -45,7 +45,8 @@ the server and every other SDK via shared golden vectors
 > Verified by CI (`swift test` on macOS) against the golden vectors, on iPhone and iPad
 > simulators (Universal Links, custom scheme, deferred first open), and on a real iPhone 16 Pro
 > (iOS 26, 21 Oct 2026): Universal Links open the app on the link's screen with the app open, in
-> the background and closed. The scripted real-device proof is in
+> the background and closed. Install matching (deferred first open) passed a 200-tap run on a real
+> iPhone 13 (iOS 26.1) on 22 Dec 2026. The scripted real-device proof is in
 > [`Examples/StraitReference`](Examples/StraitReference/README.md).
 
 ## Guided setup
@@ -67,7 +68,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
   -d '{"publishableKey":"st_pub_live_…","url":"https://<your-handle>.strait.link/summer","platform":"ios"}'
 ```
 
-**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **Dashboard → Get started** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
+**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **your developer page → Keys** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
 
 **3. Wire it.** Create one `StraitLinks` at launch as in [Use](#use--straitlinks-direct--deferred-links-analytics), with your key and link address. The [iPhone quickstart](https://straitlink.in/docs/quick-start/iphone/) adds Associated Domains and a tap test with what the app should print.
 
@@ -76,7 +77,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
 | Feature | Status | Notes |
 |---|---|---|
 | Direct links: Universal Links and custom schemes | ● Live | Tested on a real iPhone (iOS 26), 21 Oct 2026: app open, in the background and closed. |
-| iPhone install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in Dashboard → Settings → iPhone installs: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
+| iPhone install matching (deferred links) | ● Live, off by default | Proven on a real iPhone (iPhone 13, iOS 26.1) on 22 Dec 2026, and on iPhone simulators. Off until the workspace owner switches it on in your developer page → Health: device matching, paste handoff, both or neither, read from Strait at runtime. iPhone matches are labelled Estimated. Where it stands: [iPhone status](https://straitlink.in/iphone-status/). |
 | Paste button (`StraitPasteButton`, iOS 16+) | Opt-in | Used only when paste handoff is on. Apple's system Paste control in Strait colours; the tap is the consent, so no paste prompt. |
 | Store sheet: the App Store inside your app | New | Keeps the deep link through the install. Needs your app's App Store ID; our own real-iPhone run waits on our App Store listing. |
 | Swift Package Manager | ● Live | From this repo's version tags. |
@@ -187,6 +188,14 @@ Every time a link opens the app, the SDK reports it once (contract B14):
 
 Each of these reports also carries your app's version (`CFBundleShortVersionString`, override with `StraitLinksConfig.appVersion`) and the SDK's version (`StraitLinks.sdkVersion`), so support can see which version a person runs; events and the opt-out `/v1/lookup` don't.
 
+**"Came back" notes (contract B28).** So the dashboard can show whether the people a campaign brought came back
+(D1 / D7 / D30), the SDK sends at most three tiny notes per install, ever: the first time the app starts or comes to
+the front on day 1, day 7 and day 30 after the install. Each note carries only the install's tap id (Strait's own
+random id for the tap that brought the install, which the SDK already keeps, as `strait.installTap`), the day number,
+the platform and the app / SDK version. No device id, no user id, no URL. Installs that no Strait link brought send
+nothing. Nothing is sent while switched off, and `setEnabled(false)` deletes the stored install tap, so that install
+never sends a note again.
+
 Reports that can't be sent (offline, server busy) are saved in `storage`
 (`strait.pendingOpens`) and retried on the next `start`, whenever the app
 becomes active, and after any report that gets through, for up to 7 days
@@ -250,6 +259,28 @@ strait.compareFingerprint { json in }  // engine's app-vs-browser comparison
 strait.checkDeferred { event in }      // re-run the deferred check (debugging)
 ```
 
+### Opens from push notifications (`handlePushOpen`, contract B32)
+
+Put a Strait link in your push payload (for example `"strait_link": "https://<your-handle>.strait.link/cart?utm_source=push"`)
+and, when the person taps the notification, hand that link to Strait instead of opening it yourself:
+
+```swift
+func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                            withCompletionHandler completionHandler: @escaping () -> Void) {
+    if let link = response.notification.request.content.userInfo["strait_link"] as? String {
+        strait.handlePushOpen(urlString: link, launched: !appWasRunning) // your own flag, set once the first scene is active
+    }
+    completionHandler()
+}
+```
+
+It routes like any link (your `onLink` callback gets it, with `route == .push`), and Strait records the app open as a
+push open joined to the link's tap, so push campaigns show up in your dashboard next to every other link, and later
+`trackEvent` revenue joins that tap. `launched: true` says the tap launched the app (it was closed). Any push provider works (APNs, FCM, OneSignal): only
+the link matters. Call it for the notification's link only, not `handle(url:)` as well, or the open counts twice.
+Nothing is sent while switched off (the link still routes). `LinkRoute` gains `.push`: an exhaustive `switch` on it
+needs that case.
+
 ### Your user on events (`setUserId`)
 
 ```swift
@@ -275,7 +306,7 @@ can send any `userId`, so treat it as a claim, like revenue sent from the app.
 
 ### iPhone: you choose the deferred-link method
 
-Dashboard → Settings → **iPhone installs** has two switches. You make the choice,
+your developer page → **Health** has two switches. You make the choice,
 and it applies at runtime: on the first launch the SDK asks Strait
 (`POST /v1/match`, whose reply carries `ios: {deviceMatching, pasteHandoff}`) and
 does what that reply says. Nothing is baked into your app build and the SDK never
@@ -402,7 +433,7 @@ What it does:
    as the `ct` campaign token.
 2. Unless the workspace turned iPhone install matching off, it saves this
    device's match fields for that tap (`POST /v1/match-save`). The installed
-   app's normal deferred check finds it. iPhone matching is opt-in and an Estimated match.
+   app's normal deferred check finds it. iPhone matching is live, off until the owner switches it on, and an Estimated match.
 3. With `copyHandoffLink: true` and the workspace's paste handoff on, it also
    copies the one-time handoff link; the installed app claims it for an exact
    match. Off by default, because it replaces what the
@@ -451,7 +482,7 @@ strait.start(initialURL: clipURL)   // nil = the normal deferred check
 
 Both targets need the same App Groups capability; the App Clip needs
 `appclips:<your host>` in Associated Domains, and its bundle ID
-(`<app bundle ID>.Clip`) saved in Dashboard → Settings → App configuration, so
+(`<app bundle ID>.Clip`) saved in step 2 of your developer page, so
 your link host's `apple-app-site-association` lists it under `appclips`. A saved
 link is usable for 7 days and handed over once.
 
@@ -459,7 +490,7 @@ link is usable for 7 days and handed over once.
 
 1. Xcode → Signing & Capabilities: your team; **Associated Domains** →
    `applinks:<handle>.strait.link`; your custom scheme under URL Types.
-2. Dashboard → Settings → App configuration: the same Apple Team ID (10
+2. Step 2 of your developer page: the same Apple Team ID (10
    characters, Membership details on developer.apple.com) and bundle ID.
 3. `curl -sD - https://<handle>.strait.link/.well-known/apple-app-site-association`
    answers `200`, `application/json`, no redirect, with `appIDs: ["TEAMID.bundle"]`.
@@ -527,9 +558,49 @@ A `LinkStart` with the same `id` fires first, before any network call.
 
 ## User consent / opt-out
 
-If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `strait.setEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device. The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled` reads it.
+If your app asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), create the client with `waitForConsent: true` and call `strait.setEnabled(true)` when the person agrees (contract B31):
+
+```swift
+let strait = StraitLinks(StraitLinksConfig(publishableKey: key, endpoint: endpoint, waitForConsent: true))
+strait.start(initialURL: launchURL)                        // nothing about the device is sent yet
+onConsentAnswer { agreed in strait.setEnabled(agreed) }    // your consent screen; kept across launches
+```
+
+Until the answer, the SDK behaves exactly as switched off (below), and the first-launch install check waits: `setEnabled(true)` runs it then, so a person who agrees on the first screen still gets the deferred link. The answer is stored, so later launches start with it, and `setEnabled(false)` records a refusal or a withdrawal. Without `waitForConsent` the SDK starts on, and you can call `strait.setEnabled(false)` yourself; while off Strait sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches; `setEnabled(true)` turns it back on (default: on) and `isEnabled` reads it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `matched: false, reason: "disabled"`. Whether you need consent, and for what, is a question for your own legal advice.
 The legacy `Strait.resolveDeferredLink` honours the same switch: it reads it from the same storage (default `UserDefaults.standard`; pass `storage:` if you give `StraitLinks` another one), and while off it sends nothing (no install) and returns `.none`.
+
+## Uninstall tracking (off by default)
+
+Strait can tell you which installs were removed, per link and campaign, through the `app.uninstalled` webhook. It is off until a workspace owner or admin turns it on with your APNs auth key (`PUT /v1/uninstall-tracking`: the `.p8` key, key id, team id, bundle id). Then register for remote notifications every launch (silent pushes need no permission prompt) and pass the device token:
+
+```swift
+// application(_:didFinishLaunchingWithOptions:)
+UIApplication.shared.registerForRemoteNotifications()
+
+func application(_ app: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    strait.setPushToken(deviceToken)
+}
+
+func application(_ app: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                 fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+    if StraitLinks.isUninstallCheck(userInfo) { return done(.noData) } // Strait's daily silent check
+    // your own pushes
+}
+```
+
+The app needs the Push Notifications capability (Background Modes > Remote notifications is optional). The SDK sends the token at most once a day (or when it changes) with the install's tap, never while opted out; `setEnabled(false)` asks Strait to forget it. Strait then sends one background push a day (`content-available` only, nothing shown); when Apple answers that the app is gone, the webhook goes out. Expect a delay of one to several days.
+
+## iPhone ad measurement: SKAdNetwork / AdAttributionKit
+
+If you run paid ads on iPhone (Meta, Google, TikTok, Apple Search Ads), set Apple's conversion value as people do things in your app. One call picks the right Apple API for the iOS version (AdAttributionKit on iOS 17.4+ and SKAdNetwork on 14.0+; both on 17.4+, as Apple asks):
+
+```swift
+StraitLinks.updateConversionValue(0, coarse: .low)                        // first launch: starts the window
+StraitLinks.updateConversionValue(42, coarse: .high, lockWindow: true)    // first purchase: lock it, postback goes sooner
+```
+
+`fine` is 0 to 63; `coarse` is what Apple reports when the campaign is too small for the fine value. Nothing is sent to Strait by this call (Apple keeps the value in its signed postback, and ignores the call when no ad led to the install). To see the winning postbacks in Strait, add both keys to your app's Info.plist with the value `https://strait.link`: `NSAdvertisingAttributionReportEndpoint` (SKAdNetwork) and `AttributionCopyEndpoint` (under `AdAttributionKit`). Strait checks Apple's signature, files them under the workspace whose App Store id matches the app (set it in Apps settings) and sends them to your `ad.postback` webhook.
 
 ## Behaviours (shared-spec/SDK-CONTRACT.md)
 
@@ -558,6 +629,7 @@ The legacy `Strait.resolveDeferredLink` honours the same switch: it reads it fro
 | B19 paste handoff: chosen in the dashboard and read from the `/v1/match` reply (`ios.pasteHandoff`) at runtime; `clipboardBoost` deprecated, `detectPatterns` first (no prompt), read only when a URL is likely, `parseHandoffUrl`, `POST /v1/handoff/claim`; `claimHandoff(text:)` + `StraitPasteButton` | ✓ |
 | B22 old Firebase `*.page.link` links: short link → `/v1/resolve` (engine matches the old host + code); long link `/?link=<url>` → the `link` value is the destination, read on the device, no lookup (`pageLinkLongLink`, vectors v8) | ✓ |
 | B27 `setUserId(_:)`: `userId` + `userIdHashed` (`userIdField`, vectors v14) on later `/v1/event` bodies only; memory only; emails/phones SHA-256 hashed on the device; cleared by `setEnabled(false)` | ✓ |
+| B28 "came back" notes: install tap `strait.installTap` kept once by the install's first open (cleared at a first launch and by `setEnabled(false)`); on start and on becoming active `returnNote` (vectors v17) → day marked sent, then `POST /v1/open {kind:"return", day, clickId, openId:"r<day>-<tap id>"}`, queued like an open | ✓ (from 0.11.9) |
 | B23 `doctor()` setup check: one GET of the AASA, then `doctorFindings` (key, endpoint, host, bundle ID; ids and wording from shared-spec ADR 0002) | ✓ (B1–B6a, B8–B19, B22, B23) |
 
 Both `test-vectors.json` (signature) and `conformance-vectors.json` (pure
@@ -574,7 +646,7 @@ if result.matched, let url = result.longUrl {
 }
 ```
 
-**Publishable key:** Dashboard → Get started → Publishable key (`st_pub_live_…`).
+**Publishable key:** Your developer page → Keys → Your app key (`st_pub_live_…`).
 It's safe to include in your app. Never put your secret key (`st_live_…`) in an app.
 
 Collects only coarse device fields (screen width, scale, language, timezone);

@@ -13,6 +13,8 @@ public enum LinkRoute: String, Equatable, Decodable {
     case fingerprint
     /// A deferred link claimed from the clipboard boost's handoff link (B19).
     case clipboard
+    /// The app opened from a push notification that carried the link (`StraitLinks.handlePushOpen`, B32).
+    case push
 }
 
 /// What the app was doing when the link arrived.
@@ -274,6 +276,47 @@ func eventClickId(_ stored: String?, now: Double, explicit: String? = nil) -> St
     guard at.isFinite else { return nil }
     let age = now - at
     return age >= 0 && age <= ATTRIBUTION_WINDOW_MS ? clickId.lowercased() : nil
+}
+
+/// B28: the days after the install that send a "came back" note, and a day in ms.
+let RETURN_DAYS = [1, 7, 30]
+let DAY_MS: Double = 24 * 60 * 60 * 1000
+
+/// A JSON number (not a bool, which JSONSerialization also bridges to NSNumber).
+func jsonNumber(_ v: Any?) -> Double? {
+    guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+    return n.doubleValue
+}
+
+/// Storage value for the install's tap (key `strait.installTap`, B28): `{"at":<epoch ms>,"clickId":…,"sent":[…]}`.
+func installTapValue(_ clickId: String, at: Double, sent: [Int] = []) -> String {
+    let obj: [String: Any] = ["clickId": clickId.lowercased(), "at": at == at.rounded(.down) ? Int64(at) as Any : at, "sent": sent]
+    guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+          let s = String(data: data, encoding: .utf8) else { return "" }
+    return s
+}
+
+/// A "came back" note due now (contract B28).
+struct ReturnNote: Equatable {
+    let day: Int
+    let clickId: String
+    let openId: String
+}
+
+/// The "came back" note due now (contract B28), or nil: the install tap (`stored`, see
+/// `installTapValue`) is readable, `day` = whole days since the install open is 1, 7 or 30, and
+/// that day was not sent yet. At most three per install, ever.
+func returnNote(_ stored: String?, now: Double) -> ReturnNote? {
+    guard let stored = stored, let data = stored.data(using: .utf8),
+          let obj = (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) as? [String: Any],
+          let clickId = obj["clickId"] as? String, isClickId(clickId),
+          let at = jsonNumber(obj["at"]), at.isFinite, at > 0, now >= at
+    else { return nil }
+    let days = ((now - at) / DAY_MS).rounded(.down)
+    guard let day = RETURN_DAYS.first(where: { Double($0) == days }) else { return nil }
+    if let sent = obj["sent"] as? [Any], sent.contains(where: { jsonNumber($0) == Double(day) }) { return nil }
+    let id = clickId.lowercased()
+    return ReturnNote(day: day, clickId: id, openId: "r\(day)-\(id)")
 }
 
 /// True when the remembered tap (`stored`, see `rememberTap`) is set but can no
@@ -606,3 +649,34 @@ private let jsTrimSet: CharacterSet = {
 func sha256Hex(_ s: String) -> String {
     SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
 }
+
+/// B33: storage value of the last push token sent (key `strait.pushToken`): `{"at":<epoch ms>,"token":…}`.
+func pushTokenValue(_ token: String, at: Double) -> String {
+    let obj: [String: Any] = ["token": token, "at": at == at.rounded(.down) ? Int64(at) as Any : at]
+    guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+          let s = String(data: data, encoding: .utf8) else { return "" }
+    return s
+}
+
+/// B33: whether `token` should be sent at `now`, and the token it replaces. Sent when it differs from the last
+/// one sent, or that send is 24 hours old or more (at most one request a day keeps the engine's "last seen" fresh).
+func pushTokenDue(_ stored: String?, token: String, now: Double) -> (send: Bool, previousToken: String?) {
+    var last: [String: Any]?
+    if let s = stored, !s.isEmpty, let d = s.data(using: .utf8) { last = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] }
+    let lastToken = (last?["token"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    let at = (last?["at"] as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0.doubleValue }
+    if lastToken != token { return (true, lastToken) }
+    guard let at = at, at.isFinite else { return (true, nil) }
+    return (now < at || now - at >= 86_400_000, nil)
+}
+
+/// B33: the install tap's id from `strait.installTap` (B28), or nil.
+func installTapClickId(_ stored: String?) -> String? {
+    guard let s = stored, !s.isEmpty, let d = s.data(using: .utf8),
+          let id = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["clickId"] as? String,
+          isClickId(id) else { return nil }
+    return id.lowercased()
+}
+
+/// B33: an APNs device token (`didRegisterForRemoteNotificationsWithDeviceToken`) as lower-case hex.
+func apnsTokenHex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }

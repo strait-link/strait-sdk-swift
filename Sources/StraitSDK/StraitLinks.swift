@@ -190,6 +190,15 @@ public struct StraitLinksConfig {
     /// `StraitLinks.sdkVersion`, e.g. `"capacitor/0.4.3"` (contract B25), so support can tell a wrapper's app
     /// from a native one. Same rule as `appVersion`; nil or unusable = this SDK's version. Apps leave it nil.
     public var sdkVersion: String?
+    /// Consent first (contract B31, shared-spec ADR 0015): true = no answer stored yet reads as off, so
+    /// nothing about the device or the person is sent until the app calls `setEnabled(true)` after the person
+    /// agreed (DPDP / GDPR). The answer is kept in `storage`. Default false: on until `setEnabled(false)`.
+    public var waitForConsent: Bool
+    /// GAP-3 (engine ADR 0264): Apple Search Ads. Return iOS's AdServices token and the SDK sends it with the
+    /// install, so Strait can ask Apple whether Search Ads brought it (campaign, ad group, keyword). Called once, on the
+    /// install's first launch, off the main thread: `asaToken: { try? AAAttribution.attributionToken() }`
+    /// (`import AdServices`, iOS 14.3+). The SDK does not import AdServices itself. Default: not sent.
+    public var asaToken: () -> String?
 
     public init(
         publishableKey: String,
@@ -207,7 +216,9 @@ public struct StraitLinksConfig {
         deviceClass: String? = currentDeviceClass(),
         installTime: @escaping () -> Double? = { StraitLinksConfig.markerInstallTime() },
         appVersion: String? = currentAppVersion(),
-        sdkVersion: String? = nil
+        sdkVersion: String? = nil,
+        waitForConsent: Bool = false,
+        asaToken: @escaping () -> String? = { nil }
     ) {
         self.publishableKey = publishableKey
         self.endpoint = endpoint
@@ -225,6 +236,8 @@ public struct StraitLinksConfig {
         self.installTime = installTime
         self.appVersion = appVersion
         self.sdkVersion = sdkVersion
+        self.waitForConsent = waitForConsent
+        self.asaToken = asaToken
     }
 
     /// The default `installTime` (contract B6a): the creation time, in whole ms, of the marker
@@ -278,6 +291,13 @@ public final class StraitLinks {
     public static let installTimeKey = "strait.installTime"
     /// The opt-out switch (`setEnabled`): "0" = off; absent = on.
     public static let enabledKey = "strait.enabled"
+    /// The tap id of the link that brought this install, kept once for the day 1 / 7 / 30 "came back"
+    /// notes (contract B28): `{"at":<ms>,"clickId":…,"sent":[…]}`.
+    public static let installTapKey = "strait.installTap"
+    /// The last push token sent for uninstall tracking (contract B33): `{"at":<ms>,"token":…}`.
+    public static let pushTokenKey = "strait.pushToken"
+    /// The data key of Strait's daily silent push (uninstall tracking, B33).
+    public static let uninstallCheckKey = "strait_uninstall_check"
     /// This SDK's version, sent as `sdkVersion` with every request that records an app open or
     /// install. Equals the newest `## X.Y.Z` in CHANGELOG.md (a test checks it): bump both together.
     public static let sdkVersion = "0.11.9"
@@ -340,7 +360,6 @@ public final class StraitLinks {
     /// runs the deferred check once per install — skipped (but marked done)
     /// when the launch itself was a link — and sends any saved open reports.
     public func start(initialURL: URL? = nil, completion: (() -> Void)? = nil) {
-        if config.observeLifecycle { observeAppLifecycle() }
         dropStaleTap(now: config.now())
         // B6a: the install time stored with the flag tells a restored backup of another
         // install from this one (then the check runs again). Cleared before the time is
@@ -353,7 +372,12 @@ public final class StraitLinks {
         if s.clearFlag { config.storage.setItem(Self.deferredFlag, "") }
         if let t = s.storeInstallTime { config.storage.setItem(Self.installTimeKey, t) }
         let firstLaunch = s.firstLaunch
+        // B28: a new install (or a restored backup of another one) starts without an install tap.
+        if firstLaunch { locked(tapLock) { config.storage.setItem(Self.installTapKey, "") } }
+        // Observed only now, so a foreground can't check a restored backup's install tap first.
+        if config.observeLifecycle { observeAppLifecycle() }
         let finish = { [self] in
+            checkReturn()
             flush(completion: nil)
             deliver { completion?() }
         }
@@ -385,21 +409,33 @@ public final class StraitLinks {
 
     // MARK: Opt-out
 
-    /// The opt-out switch's current value (see `setEnabled`). Default true.
-    public var isEnabled: Bool { config.storage.getItem(Self.enabledKey) != "0" }
+    /// The opt-out switch's current value (see `setEnabled`). Default true; false until the answer with
+    /// `waitForConsent` (B31).
+    public var isEnabled: Bool {
+        guard let v = config.storage.getItem(Self.enabledKey) else { return !config.waitForConsent }
+        return v != "0"
+    }
 
     /// Opt-out switch for consent flows (default on, kept in `storage` across launches). Off: no
     /// open reports, no events, no deferred or clipboard matching, nothing remembered; reports saved
     /// earlier and the remembered tap are deleted. A link that carries its own destination still
     /// reaches `onLink`; a short link is looked up through /v1/lookup, which records nothing (no tap,
     /// no open, no tap id), so it still routes (`reason: "disabled"` only if that lookup fails). Back on: sending resumes, and a first-launch check skipped while off
-    /// runs now. `completion` runs on the callback queue when that work is done.
+    /// runs now. `completion` runs on the callback queue when that work is done. With
+    /// `waitForConsent`, `setEnabled(true)` is the consent call (B31).
     public func setEnabled(_ enabled: Bool, completion: (() -> Void)? = nil) {
+        // B33: read before the switch flips, so the engine can be asked to forget this phone's push token.
+        let pushed = !enabled && isEnabled ? config.storage.getItem(Self.pushTokenKey) : nil
         config.storage.setItem(Self.enabledKey, enabled ? "1" : "0")
         guard enabled else {
             withLock { userId = nil }
+            if let pushed = pushed, !pushed.isEmpty { forgetPushToken(pushed) }
             // Opting out also deletes what was saved to send later.
-            locked(tapLock) { config.storage.setItem(Self.tapKey, "") }
+            // B28: and the install tap, so this install never sends a "came back" note again.
+            locked(tapLock) {
+                config.storage.setItem(Self.tapKey, "")
+                config.storage.setItem(Self.installTapKey, "")
+            }
             return serial { [self] done in
                 writeQueue([])
                 done()
@@ -425,6 +461,51 @@ public final class StraitLinks {
         withLock { userId = isEnabled ? field : nil }
     }
 
+    // MARK: Uninstall tracking (B33)
+
+    /// Uninstall tracking (contract B33, off until your workspace turns it on): pass the APNs device token from
+    /// `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)` every launch (call
+    /// `UIApplication.shared.registerForRemoteNotifications()`; silent pushes need no notification permission).
+    /// Sent at most once a day or when it changes, with the install's tap, never while opted out. Strait then
+    /// sends one silent push a day: check it with `StraitLinks.isUninstallCheck(userInfo)` and do nothing for it.
+    public func setPushToken(_ deviceToken: Data, completion: (() -> Void)? = nil) {
+        setPushToken(apnsTokenHex(deviceToken), completion: completion)
+    }
+
+    /// As `setPushToken(_ deviceToken: Data)`, with the token already in hex (or an FCM token on other platforms).
+    public func setPushToken(_ token: String, completion: (() -> Void)? = nil) {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let platform = config.platform
+        guard !token.isEmpty, platform == "ios" || platform == "android", isEnabled else { return deliver { completion?() } }
+        let now = config.now()
+        let due = pushTokenDue(config.storage.getItem(Self.pushTokenKey), token: token, now: now)
+        guard due.send else { return deliver { completion?() } }
+        var body: [String: Any] = ["publishableKey": config.publishableKey, "platform": platform, "token": token]
+        if let prev = due.previousToken { body["previousToken"] = prev }
+        if let clickId = installTapClickId(config.storage.getItem(Self.installTapKey)) { body["clickId"] = clickId }
+        addVersions(&body, appVersion: config.appVersion, sdkVersion: config.sdkVersion)
+        call("POST", "/v1/push-token", body) { [self] r in
+            // Kept only after the engine took it (and only while still on); a failure retries at the next call.
+            if case .success(let reply) = r, reply.ok, isEnabled { config.storage.setItem(Self.pushTokenKey, pushTokenValue(token, at: now)) }
+            deliver { completion?() }
+        }
+    }
+
+    /// True for Strait's daily uninstall-check silent push (`userInfo` of the remote notification).
+    public static func isUninstallCheck(_ userInfo: [AnyHashable: Any]?) -> Bool {
+        userInfo?[uninstallCheckKey] != nil
+    }
+
+    /// B33: switching off asks the engine to delete the push token (once, best effort) and forgets it here.
+    private func forgetPushToken(_ stored: String) {
+        config.storage.setItem(Self.pushTokenKey, "")
+        guard let d = stored.data(using: .utf8),
+              let token = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["token"] as? String, !token.isEmpty,
+              config.platform == "ios" || config.platform == "android" else { return }
+        let body: [String: Any] = ["publishableKey": config.publishableKey, "platform": config.platform, "token": token, "forget": true]
+        call("POST", "/v1/push-token", body, lookupOnly: true) { _ in } // records nothing: allowed while off
+    }
+
     /// A link delivered while the app is running: Universal Link
     /// (`scene(_:continue:)` / `application(_:continue:restorationHandler:)`),
     /// custom scheme (`scene(_:openURLContexts:)` / `application(_:open:options:)`)
@@ -436,6 +517,19 @@ public final class StraitLinks {
     public func handle(urlString: String) {
         let appState = withLock { tracker.classify(config.now()) }
         handleUrl(urlString, appState: appState, firstLaunch: false, completion: nil)
+    }
+
+    /// The person tapped a push notification that carries a link (contract B32): call this from
+    /// `userNotificationCenter(_:didReceive:withCompletionHandler:)` with that link (a Strait short link, or any
+    /// link your app routes), instead of opening it. It routes like any link (`onLink`) and Strait records the
+    /// app open with route `push`, joined to the link's tap. `launched`: the tap launched the app (it was closed).
+    public func handlePushOpen(url: URL, launched: Bool = false) {
+        handlePushOpen(urlString: url.absoluteString, launched: launched)
+    }
+
+    public func handlePushOpen(urlString: String, launched: Bool = false) {
+        let appState = launched ? .closed : withLock { tracker.classify(config.now()) }
+        handleUrl(urlString, appState: appState, firstLaunch: false, push: true, completion: nil)
     }
 
     /// Universal Link via `NSUserActivity`. Returns false when the activity
@@ -452,7 +546,10 @@ public final class StraitLinks {
     public func onAppState(_ state: AppLifecycleState, at: Double? = nil) {
         let now = at ?? config.now()
         withLock { tracker.onState(state, now: now) }
-        if state == .active { flush(completion: nil) }
+        if state == .active {
+            flush(completion: nil)
+            checkReturn()
+        }
     }
 
     /// Observe UIApplication notifications (called by `start` unless
@@ -612,7 +709,7 @@ public final class StraitLinks {
             ))
             return deliver { completion?(e) }
         }
-        claim(token: token, id: id, t0: t0) { [self] outcome in
+        claim(token: token, id: id, t0: t0, install: false) { [self] outcome in
             let e: LinkEvent
             switch outcome {
             case let .matched(event): e = emit(event)
@@ -646,7 +743,8 @@ public final class StraitLinks {
 
     /// POST /v1/handoff/claim. `.unmatched("network")` = no answer, 429 or 5xx.
     /// The matched event is not emitted here; the caller emits it.
-    private func claim(token: String, id: String, t0: Double, completion: @escaping (ClaimOutcome) -> Void) {
+    /// `install`: the once-per-install check's claim, whose tap id becomes the install tap (B28).
+    private func claim(token: String, id: String, t0: Double, install: Bool, completion: @escaping (ClaimOutcome) -> Void) {
         var body: [String: Any] = [
             "publishableKey": config.publishableKey, "token": token, "platform": "ios", "openId": id, "at": Int64(t0),
         ]
@@ -658,7 +756,7 @@ public final class StraitLinks {
             guard (res.json["matched"] as? Bool) == true else {
                 return completion(.unmatched(reason: (res.json["reason"] as? String) ?? "no_match"))
             }
-            noteTap(replyClickId(res.json["clickId"]), at: t0)
+            noteTap(replyClickId(res.json["clickId"]), at: t0, install: install)
             let dest = destination(res.json["longUrl"] as? String)
             completion(.matched(LinkEvent(
                 id: id, kind: .deferred, route: .clipboard, appState: .closed, matched: true, reason: nil,
@@ -697,10 +795,39 @@ public final class StraitLinks {
     // MARK: Internals
 
     /// Remember the tap of an attributed open (B15), or forget the older one
-    /// when this newer attributed open has no tap id the SDK knows.
-    private func noteTap(_ clickId: String?, at: Double) {
+    /// when this newer attributed open has no tap id the SDK knows. `install`: this open is the
+    /// install's own first open; its tap id is also kept, once, as the install tap (B28).
+    private func noteTap(_ clickId: String?, at: Double, install: Bool = false) {
         // Checked under the lock: a reply that lands after setEnabled(false) keeps no tap.
-        locked(tapLock) { if isEnabled { config.storage.setItem(Self.tapKey, clickId.map { rememberTap($0, at: at) } ?? "") } }
+        locked(tapLock) {
+            guard isEnabled else { return }
+            config.storage.setItem(Self.tapKey, clickId.map { rememberTap($0, at: at) } ?? "")
+            if install, let clickId = clickId, (config.storage.getItem(Self.installTapKey) ?? "").isEmpty {
+                config.storage.setItem(Self.installTapKey, installTapValue(clickId, at: at))
+            }
+        }
+    }
+
+    /// B28: the day 1 / 7 / 30 "came back" note. The day is marked sent (and read back) under the tap
+    /// lock before the note goes, so checks run one at a time and a failed write sends nothing; then
+    /// it is reported like an open (saved and retried on no answer, 429 or 5xx). Nothing while off.
+    private func checkReturn() {
+        let now = config.now()
+        let note: ReturnNote? = locked(tapLock) {
+            guard isEnabled, let stored = config.storage.getItem(Self.installTapKey),
+                  let note = returnNote(stored, now: now),
+                  let obj = (try? JSONSerialization.jsonObject(with: Data(stored.utf8))) as? [String: Any],
+                  let at = jsonNumber(obj["at"]) else { return nil }
+            let sent = ((obj["sent"] as? [Any]) ?? []).compactMap { jsonNumber($0).flatMap { Int(exactly: $0) } }
+            let marked = installTapValue(note.clickId, at: at, sent: sent + [note.day])
+            config.storage.setItem(Self.installTapKey, marked)
+            return config.storage.getItem(Self.installTapKey) == marked ? note : nil
+        }
+        guard let note = note else { return }
+        report(.ret(ReturnReport(
+            openId: note.openId, day: note.day, clickId: note.clickId, platform: config.platform, at: Int64(now),
+            appVersion: wireVersion(config.appVersion), sdkVersion: wireVersion(config.sdkVersion) ?? Self.wireSdkVersion
+        )))
     }
 
     /// B18: delete an expired remembered tap instead of only ignoring it. Re-read
@@ -711,8 +838,10 @@ public final class StraitLinks {
         }
     }
 
-    private func handleUrl(_ raw: String, appState: AppStateAtLink, firstLaunch: Bool, completion: ((LinkEvent) -> Void)?) {
+    private func handleUrl(_ raw: String, appState: AppStateAtLink, firstLaunch: Bool, push: Bool = false, completion: ((LinkEvent) -> Void)?) {
         withLock { directArrived = true }
+        // B32: an open from a push notification keeps the route `push` wherever the OS route would go.
+        let linkRoute: LinkRoute = push ? .push : .appLink
         let t0 = config.now()
         let id = newOpenId(t0)
         let platform = config.platform
@@ -727,29 +856,30 @@ public final class StraitLinks {
             completion?(e)
         }
         guard let c = classifyUrl(raw, linkHosts: linkHosts) else {
-            return done(.appLink, false, "invalid_url", .none, nil)
+            return done(linkRoute, false, "invalid_url", .none, nil)
         }
         // Opted out: ask only where the link goes (/v1/lookup records nothing). Key + host + path, no query;
         // no open report, no tap kept, no retry. An engine without it (404) or no network: "disabled".
         let lookupOnly = { [self] in
             let body: [String: Any] = ["publishableKey": config.publishableKey, "url": String(reportUrl(raw).prefix { $0 != "?" })]
             call("POST", "/v1/lookup", body, lookupOnly: true) { [self] r in
-                guard case let .success(res) = r, res.ok else { return done(.appLink, false, "disabled", .none, nil) }
+                guard case let .success(res) = r, res.ok else { return done(linkRoute, false, "disabled", .none, nil) }
                 let matched = (res.json["matched"] as? Bool) == true
                 let reason = matched ? nil : (res.json["reason"] as? String) ?? "disabled"
-                done(.appLink, matched, reason, matched ? destination(res.json["longUrl"] as? String) : .none, res.json["linkId"] as? String)
+                done(linkRoute, matched, reason, matched ? destination(res.json["longUrl"] as? String) : .none, res.json["linkId"] as? String)
             }
         }
         switch c {
-        case let .destination(route, url, path, params, clickId):
+        case let .destination(osRoute, url, path, params, clickId):
+            let route = push ? .push : osRoute
             // Navigation never waits for the report (none while opted out).
             if on {
-                if let clickId = clickId { noteTap(clickId, at: t0) }
-                report(OpenReport(
+                if let clickId = clickId { noteTap(clickId, at: t0, install: firstLaunch) }
+                report(.open(OpenReport(
                     openId: id, kind: .direct, route: route, appState: appState, platform: platform, url: reportUrl(url),
                     clickId: clickId, linkId: nil, matched: true, reason: nil, firstLaunch: firstLaunch, at: t0,
                     appVersion: config.appVersion, sdkVersion: config.sdkVersion
-                ))
+                )))
             }
             done(route, true, nil, Destination(url: url, path: path, params: params), nil)
         case .shortLink where !on:
@@ -760,7 +890,7 @@ public final class StraitLinks {
             // B18: only host + path (+ utm_source) leave the device or reach storage.
             let reported = reportUrl(raw)
             let base = OpenReport(
-                openId: id, kind: .direct, route: .appLink, appState: appState, platform: platform, url: reported,
+                openId: id, kind: .direct, route: linkRoute, appState: appState, platform: platform, url: reported,
                 clickId: nil, linkId: nil, matched: false, reason: nil, firstLaunch: firstLaunch, at: t0,
                 appVersion: config.appVersion, sdkVersion: config.sdkVersion
             )
@@ -768,6 +898,7 @@ public final class StraitLinks {
                 "publishableKey": config.publishableKey, "url": reported, "platform": platform,
                 "openId": id, "appState": appState.rawValue, "firstLaunch": firstLaunch, "at": Int64(t0),
             ]
+            if push { body["route"] = LinkRoute.push.rawValue }
             if let dc = config.deviceClass { body["deviceClass"] = dc }
             addVersions(&body, appVersion: config.appVersion, sdkVersion: config.sdkVersion)
             call("POST", "/v1/resolve", body) { [self] r in
@@ -777,21 +908,21 @@ public final class StraitLinks {
                     var failed = base
                     failed.reason = "network"
                     enqueue(.open(failed))
-                    return done(.appLink, false, "network", .none, nil)
+                    return done(linkRoute, false, "network", .none, nil)
                 }
                 let json = res.json
                 let matched = (json["matched"] as? Bool) == true
                 let reason = matched ? nil : (json["reason"] as? String) ?? (json["error"] as? String)
                 let linkId = json["linkId"] as? String
-                if matched { noteTap(replyClickId(json["clickId"]), at: t0) }
+                if matched { noteTap(replyClickId(json["clickId"]), at: t0, install: firstLaunch) }
                 if (json["recorded"] as? Bool) != true {
                     var rep = base
                     rep.matched = matched
                     rep.reason = reason
                     rep.linkId = linkId
-                    report(rep)
+                    report(.open(rep))
                 }
-                done(.appLink, matched, reason, matched ? destination(json["longUrl"] as? String) : .none, linkId)
+                done(linkRoute, matched, reason, matched ? destination(json["longUrl"] as? String) : .none, linkId)
             }
         }
     }
@@ -832,7 +963,7 @@ public final class StraitLinks {
             clipboardToken(skip: skip) { [self] token in
                 guard let token = token else { return completion(done(matchEvent)) }
                 // Same openId as the match, so the install is counted once.
-                claim(token: token, id: id, t0: t0) { [self] outcome in
+                claim(token: token, id: id, t0: t0, install: true) { [self] outcome in
                     switch outcome {
                     case let .matched(e): completion(done(e))
                     case .unmatched(reason: "network"):
@@ -861,6 +992,7 @@ public final class StraitLinks {
             body["openId"] = id
             body["at"] = Int64(t0) // whole ms, like the other SDKs
             addVersions(&body, appVersion: config.appVersion, sdkVersion: config.sdkVersion)
+            if let token = asaTokenField(config.asaToken()) { body["asaToken"] = token } // GAP-3: only with the install
         } else {
             body["record"] = false // read only: the engine adds no install, open or webhook
         }
@@ -880,7 +1012,7 @@ public final class StraitLinks {
                 linkId = res.json["linkId"] as? String
                 referralCode = matched ? replyReferralCode(res.json["referralCode"]) : nil
                 match = matched ? replyMatch(res.json["match"]) : nil
-                if record && matched { noteTap(replyClickId(res.json["clickId"]), at: t0) }
+                if record && matched { noteTap(replyClickId(res.json["clickId"]), at: t0, install: true) }
             }
             completion(LinkEvent(
                 id: id, kind: .deferred, route: .fingerprint, appState: .closed, matched: matched, reason: reason,
@@ -968,6 +1100,9 @@ public final class StraitLinks {
             path = "/v1/event"
             body["type"] = nil
             body["at"] = nil
+        case .ret:
+            path = "/v1/open" // B28: the note only, no device class
+            body["type"] = nil
         }
         call("POST", path, body) { [self] r in
             let res = try? r.get()
@@ -988,10 +1123,10 @@ public final class StraitLinks {
         }
     }
 
-    /// Report an open now; keep it for retry if it doesn't get through.
-    private func report(_ rep: OpenReport) {
-        sendReport(.open(rep)) { [self] status in
-            if shouldRetryReport(status) { enqueue(.open(rep)) } else { flush(completion: nil) } // the network works
+    /// Report an open (or a B28 note) now; keep it for retry if it doesn't get through.
+    private func report(_ rep: QueuedReport) {
+        sendReport(rep) { [self] status in
+            if shouldRetryReport(status) { enqueue(rep) } else { flush(completion: nil) } // the network works
         }
     }
 
@@ -1044,7 +1179,8 @@ public final class StraitLinks {
 
     /// JSON over the transport (bodies built with JSONSerialization — B11).
     /// Every engine call goes through here: while opted out nothing leaves the device, except
-    /// `lookupOnly` (/v1/lookup: where a short link goes, recorded nowhere, engine ADR 0083).
+    /// `lookupOnly` (/v1/lookup: where a short link goes, recorded nowhere, engine ADR 0083; and B33's one
+    /// `forget: true` that asks the engine to delete the push token as the person opts out).
     func call(_ method: String, _ path: String, _ body: [String: Any]?, lookupOnly: Bool = false, completion: @escaping (Result<Reply, Error>) -> Void) {
         guard lookupOnly || isEnabled else { return completion(.failure(StraitLinksError.disabled)) }
         guard let url = URL(string: base + path) else { return completion(.failure(StraitLinksError.badEndpoint)) }
@@ -1164,23 +1300,42 @@ struct QueuedEvent: Codable {
     var userIdHashed: Bool?
 }
 
-/// One entry of `strait.pendingOpens`: an open report for /v1/open, or (`"type":"event"`)
-/// an event for /v1/event.
+/// B28: a "came back" note (day 1, 7 or 30 after the install), saved like an open report (no key).
+struct ReturnReport: Codable {
+    var type = "return"
+    var openId: String
+    var kind = "return"
+    var day: Int
+    var clickId: String
+    var platform: String
+    var at: Int64 // whole ms
+    var appVersion: String?
+    var sdkVersion: String?
+}
+
+/// One entry of `strait.pendingOpens`: an open report for /v1/open, (`"type":"event"`) an event for
+/// /v1/event, or (`"type":"return"`) a B28 note for /v1/open.
 enum QueuedReport: Codable {
     case open(OpenReport)
     case event(QueuedEvent)
+    case ret(ReturnReport)
 
     private enum Keys: String, CodingKey { case type }
 
     init(from decoder: Decoder) throws {
         let type = try decoder.container(keyedBy: Keys.self).decodeIfPresent(String.self, forKey: .type)
-        self = type == "event" ? .event(try QueuedEvent(from: decoder)) : .open(try OpenReport(from: decoder))
+        switch type {
+        case "event": self = .event(try QueuedEvent(from: decoder))
+        case "return": self = .ret(try ReturnReport(from: decoder))
+        default: self = .open(try OpenReport(from: decoder))
+        }
     }
 
     func encode(to encoder: Encoder) throws {
         switch self {
         case let .open(r): try r.encode(to: encoder)
         case let .event(e): try e.encode(to: encoder)
+        case let .ret(n): try n.encode(to: encoder)
         }
     }
 
@@ -1188,6 +1343,7 @@ enum QueuedReport: Codable {
         switch self {
         case let .open(r): return r.at
         case let .event(e): return e.at
+        case let .ret(n): return n.at
         }
     }
 }
@@ -1203,4 +1359,11 @@ private func destination(_ url: String?) -> Destination {
     guard let url = url else { return .none }
     guard let p = splitUrl(url) else { return Destination(url: url) }
     return Destination(url: url, path: p.path, params: p.params)
+}
+
+/// GAP-3: the AdServices token as sent (`asaToken`): 16 to 4096 characters of base64 text, else not sent.
+func asaTokenField(_ token: String?) -> String? {
+    guard let t = token, (16...4096).contains(t.count),
+          t.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) && $0.isASCII || "+/=_-".unicodeScalars.contains($0) }) else { return nil }
+    return t
 }

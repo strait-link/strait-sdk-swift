@@ -91,7 +91,8 @@ final class Harness {
 
     init(_ engine: FakeEngine, storage: MemoryStorage = MemoryStorage(), linkHosts: [String] = [],
          pasteboard: SpyPasteboard = SpyPasteboard(), platform: String = "ios", deviceClass: String? = nil,
-         installTime: @escaping () -> Double? = { nil }, appVersion: String? = nil, sdkVersion: String? = nil) {
+         installTime: @escaping () -> Double? = { nil }, appVersion: String? = nil, sdkVersion: String? = nil,
+         waitForConsent: Bool = false, asaToken: @escaping () -> String? = { nil }) {
         self.engine = engine
         self.pasteboard = pasteboard
         self.storage = storage
@@ -101,7 +102,7 @@ final class Harness {
             publishableKey: PK, endpoint: ENDPOINT, linkHosts: linkHosts, storage: storage, transport: engine,
             now: { clock.t }, device: { device }, platform: platform, callbackQueue: nil, observeLifecycle: false,
             pasteboard: pasteboard, deviceClass: deviceClass, installTime: installTime, appVersion: appVersion,
-            sdkVersion: sdkVersion
+            sdkVersion: sdkVersion, waitForConsent: waitForConsent, asaToken: asaToken
         ))
         strait.onLink { [unowned self] in self.events.append($0) }
     }
@@ -1542,7 +1543,7 @@ final class DeferredMethodChoiceTests: XCTestCase {
         XCTAssertEqual(spy1.touched, 0)
         XCTAssertEqual(spy2.readCalls, 1)
         for s in [storage1, storage2] {
-            XCTAssertTrue(s.keys.isSubset(of: [StraitLinks.deferredFlag, StraitLinks.tapKey, StraitLinks.queueKey]), "the choice is never stored: \(s.keys)")
+            XCTAssertTrue(s.keys.isSubset(of: [StraitLinks.deferredFlag, StraitLinks.tapKey, StraitLinks.queueKey, StraitLinks.installTapKey]), "the choice is never stored: \(s.keys)")
         }
     }
 
