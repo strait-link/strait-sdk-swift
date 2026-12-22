@@ -92,7 +92,7 @@ Swift Package Manager:
 Xcode: **File → Add Package Dependencies…** and paste the repo URL, or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/strait-link/strait-sdk-swift", from: "0.11.9")
+.package(url: "https://github.com/strait-link/strait-sdk-swift", from: "0.11.10")
 // target dependency: .product(name: "StraitSDK", package: "strait-sdk-swift")
 ```
 <!-- /brand:install -->
@@ -212,6 +212,55 @@ retried on the next launch.
 strait.pendingOpenReports { count in }   // saved reports waiting to be sent (debugging)
 strait.flushOpenReports { }              // send them now
 ```
+
+### Confirm the screen a link opened
+
+Strait can see that your app received a link, but not which screen your router then showed. Tell it, on the
+screen you opened for the link, within 30 seconds of the open:
+
+```swift
+strait.onLink { e in
+    if e.path?.hasPrefix("/p/") == true { router.show(.product(slug: String(e.path!.dropFirst(3)))) }
+}
+
+// in the product screen
+.onAppear { strait.screenShown("ProductScreen") }   // UIKit: viewDidAppear
+```
+
+The SDK attaches the name to the last link open it reported (a direct link or a matched install) and sends it
+once (contract B29): a second call for the same open, a call more than 30 s later, or a call with no link open
+sends nothing. A name is 1 to 64 characters of letters, digits and `_ . : / -` (no spaces, nothing else, not
+trimmed); any other name sends nothing. Offline or busy, it is saved and retried like an open report, and it
+waits behind its open when that open is still queued offline or still being sent (never sent ahead of it). Nothing
+while Strait is switched off or waiting for consent. The dashboard then shows the open reached that screen,
+not only the app.
+
+### When the app is too old for a link
+
+On the dashboard Apps page, your developer can set the lowest iPhone app version that opens your links (and the
+App Store ID). When someone taps a link in an older version, the SDK does not send that link to `onLink` (the
+old app would show the wrong page). It asks them to update instead (the SDK's sheet at most once per app launch;
+your own `onUpdateRequired` runs for every such link).
+
+By default the SDK shows a small sheet over your app: "Update the app to see this", a button "Update in the App
+Store" (opens your App Store page) and "Not now". With no App Store ID set there is no sheet, only a line in the
+Xcode console. To show your own screen instead:
+
+```swift
+strait.onUpdateRequired { info in
+    // info.appVersion, info.minVersion, info.storeUrl (nil without an App Store ID), info.url (the link)
+    router.show(.updateApp(storeUrl: info.storeUrl))
+}
+```
+
+The SDK compares the numbers at the start of each version (`3.9` is older than `3.10`, `4` equals `4.0.0`).
+If your version has no number at the start, the link opens as usual.
+
+**Strait keeps the link for a day.** The SDK saves the link it held back on the device (the newest one wins). When
+the person updates and opens the app within 24 hours, `start()` sends that link to `onLink` once, like any link
+open, so the app opens right on the page they tapped. A link older than 24 hours is dropped; if the app is still too
+old, the link waits. Nothing is saved while Strait is switched off or waiting for consent, and `setEnabled(false)`
+deletes it (contract B30).
 
 ### Lifecycle and storage
 
@@ -630,6 +679,7 @@ StraitLinks.updateConversionValue(42, coarse: .high, lockWindow: true)    // fir
 | B22 old Firebase `*.page.link` links: short link → `/v1/resolve` (engine matches the old host + code); long link `/?link=<url>` → the `link` value is the destination, read on the device, no lookup (`pageLinkLongLink`, vectors v8) | ✓ |
 | B27 `setUserId(_:)`: `userId` + `userIdHashed` (`userIdField`, vectors v14) on later `/v1/event` bodies only; memory only; emails/phones SHA-256 hashed on the device; cleared by `setEnabled(false)` | ✓ |
 | B28 "came back" notes: install tap `strait.installTap` kept once by the install's first open (cleared at a first launch and by `setEnabled(false)`); on start and on becoming active `returnNote` (vectors v17) → day marked sent, then `POST /v1/open {kind:"return", day, clickId, openId:"r<day>-<tap id>"}`, queued like an open | ✓ (from 0.11.9) |
+| B29 `screenShown(_:)`: one `/v1/open {kind: "screen", screen, openId}` note for the last direct or matched deferred open, within 30 s (`screenNote`, vectors v18); memory only; queued like an open; nothing while off | ✓ |
 | B23 `doctor()` setup check: one GET of the AASA, then `doctorFindings` (key, endpoint, host, bundle ID; ids and wording from shared-spec ADR 0002) | ✓ (B1–B6a, B8–B19, B22, B23) |
 
 Both `test-vectors.json` (signature) and `conformance-vectors.json` (pure

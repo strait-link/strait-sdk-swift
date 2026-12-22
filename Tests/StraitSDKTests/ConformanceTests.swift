@@ -27,6 +27,8 @@ final class ConformanceTests: XCTestCase {
         XCTAssertEqual(c["USER_ID_MAX"] as? Int, USER_ID_MAX)
         XCTAssertEqual(c["RETURN_DAYS"] as? [Int], RETURN_DAYS)
         XCTAssertEqual(c["DAY_MS"] as? Double, DAY_MS)
+        XCTAssertEqual(c["SCREEN_WINDOW_MS"] as? Double, SCREEN_WINDOW_MS)
+        XCTAssertEqual(c["UPDATE_LINK_TTL_MS"] as? Double, UPDATE_LINK_TTL_MS)
     }
 
     /// B28 (shared-spec ADR 0012): the day 1 / 7 / 30 "came back" note due now, or none.
@@ -42,6 +44,25 @@ final class ConformanceTests: XCTestCase {
                 )
             }
             XCTAssertEqual(returnNote(v["stored"] as? String, now: now), expected, name)
+        }
+    }
+
+    /// B29 (shared-spec ADR 0013): the screen note for the last link open. A `last` this SDK can't hold
+    /// (openId not a string, at missing or not a number) is no last open.
+    func testScreenNote() throws {
+        for v in try cases("screenNote") {
+            let name = try XCTUnwrap(v["name"] as? String)
+            let last = (v["last"] as? [String: Any]).flatMap { l -> LinkOpenMark? in
+                guard let id = l["openId"] as? String, let at = l["at"] as? Double else { return nil }
+                return LinkOpenMark(openId: id, at: at)
+            }
+            let expected = (v["expected"] as? [String: Any]).map {
+                ScreenNote(openId: $0["openId"] as? String ?? "", screen: $0["screen"] as? String ?? "")
+            }
+            XCTAssertEqual(
+                screenNote(try XCTUnwrap(v["screen"] as? String, name), last: last, now: try XCTUnwrap(v["now"] as? Double, name)),
+                expected, name
+            )
         }
     }
 
@@ -73,7 +94,18 @@ final class ConformanceTests: XCTestCase {
     }
 
     func testVersion() {
-        XCTAssertEqual(vectors["version"] as? Int, 17)
+        XCTAssertEqual(vectors["version"] as? Int, 19)
+    }
+
+    /// B30 (shared-spec ADR 0014): the link the update gate kept, due after the update within 24 h.
+    func testPendingUpdateLinkDue() throws {
+        for v in try cases("pendingUpdateLinkDue") {
+            let name = v["name"] as? String ?? "?"
+            XCTAssertEqual(
+                pendingUpdateLinkDue(v["stored"] as? String, appVersion: v["appVersion"] as? String, now: try XCTUnwrap(v["now"] as? Double, name)),
+                v["expected"] as? String, name
+            )
+        }
     }
 
     func testEventClickId() throws {
