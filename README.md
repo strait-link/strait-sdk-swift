@@ -92,7 +92,7 @@ Swift Package Manager:
 Xcode: **File → Add Package Dependencies…** and paste the repo URL, or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/strait-link/strait-sdk-swift", from: "0.11.8")
+.package(url: "https://github.com/strait-link/strait-sdk-swift", from: "0.11.9")
 // target dependency: .product(name: "StraitSDK", package: "strait-sdk-swift")
 ```
 <!-- /brand:install -->
@@ -116,6 +116,21 @@ strait.onLink { event in                                    // replays past even
     router.open(path, params: event.params ?? [:])
 }
 ```
+
+**Swift 6.** A new Xcode 26 app builds this as written: its target sets *Default Actor Isolation* to
+`MainActor`, so the global `strait` belongs to the main actor. A target in Swift 6 language mode without that
+setting (an older project moved to Swift 6, or a Swift package) stops with "let 'strait' is not
+concurrency-safe because non-'Sendable' type 'StraitLinks' may have shared mutable state". Put it on the
+main actor yourself, where your app delegate and scene delegate already run:
+
+```swift
+@MainActor let strait = StraitLinks(StraitLinksConfig(
+    publishableKey: "st_pub_live_…",
+    endpoint: "https://<your-handle>.strait.link"
+))
+```
+
+Checked with Xcode 26.6 (Swift 6.3) for the iOS Simulator, both settings (10 Dec 2026).
 
 ### UIKit with scenes (SceneDelegate)
 
@@ -511,7 +526,7 @@ strait.doctor { report in            // bundleId defaults to Bundle.main.bundleI
 ```
 
 An `error` line carries its fix, e.g. `<handle>.strait.link doesn't list com.yourapp. Add
-com.yourapp in Dashboard → Apps & stores (listed now: …)`. `report.ok` is false when any finding is
+com.yourapp in step 2 of your developer page or Settings › Your app and website (listed now: …)`. `report.ok` is false when any finding is
 an `error`. iOS can't read its Team ID, so check that the Team ID in the `lists` line is yours.
 The ids and wording are the same in every Strait SDK; `doctorFindings(...)` is the pure check behind it.
 
@@ -614,7 +629,7 @@ StraitLinks.updateConversionValue(42, coarse: .high, lockWindow: true)    // fir
 | B19 paste handoff: chosen in the dashboard and read from the `/v1/match` reply (`ios.pasteHandoff`) at runtime; `clipboardBoost` deprecated, `detectPatterns` first (no prompt), read only when a URL is likely, `parseHandoffUrl`, `POST /v1/handoff/claim`; `claimHandoff(text:)` + `StraitPasteButton` | ✓ |
 | B22 old Firebase `*.page.link` links: short link → `/v1/resolve` (engine matches the old host + code); long link `/?link=<url>` → the `link` value is the destination, read on the device, no lookup (`pageLinkLongLink`, vectors v8) | ✓ |
 | B27 `setUserId(_:)`: `userId` + `userIdHashed` (`userIdField`, vectors v14) on later `/v1/event` bodies only; memory only; emails/phones SHA-256 hashed on the device; cleared by `setEnabled(false)` | ✓ |
-| B28 "came back" notes: install tap `strait.installTap` kept once by the install's first open (cleared at a first launch and by `setEnabled(false)`); on start and on becoming active `returnNote` (vectors v17) → day marked sent, then `POST /v1/open {kind:"return", day, clickId, openId:"r<day>-<tap id>"}`, queued like an open | ✓ (not released yet) |
+| B28 "came back" notes: install tap `strait.installTap` kept once by the install's first open (cleared at a first launch and by `setEnabled(false)`); on start and on becoming active `returnNote` (vectors v17) → day marked sent, then `POST /v1/open {kind:"return", day, clickId, openId:"r<day>-<tap id>"}`, queued like an open | ✓ (from 0.11.9) |
 | B23 `doctor()` setup check: one GET of the AASA, then `doctorFindings` (key, endpoint, host, bundle ID; ids and wording from shared-spec ADR 0002) | ✓ (B1–B6a, B8–B19, B22, B23) |
 
 Both `test-vectors.json` (signature) and `conformance-vectors.json` (pure

@@ -28,21 +28,21 @@ final class DoctorFindingsTests: XCTestCase {
     func testSecretKeys() {
         let secret = DoctorFinding(id: "key.secret", severity: "error",
             title: "This is a secret key, not the publishable key",
-            fix: "Use the publishable key (st_pub_…) from Dashboard → Get started, and revoke this secret key in Dashboard → Settings → Secret keys: it has been inside your app.")
+            fix: "Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in Developer › Keys (sign in to Strait): it has been inside your app.")
         XCTAssertEqual(check(key: "st_live_xyz").first, secret)
         XCTAssertEqual(check(key: "st_test_xyz").first, secret)
     }
 
     func testInvalidKey() {
         let invalid = DoctorFinding(id: "key.invalid", severity: "error", title: "Not a publishable key",
-            fix: "Copy the publishable key (st_pub_…) from Dashboard → Get started.")
+            fix: "Copy the publishable key (st_pub_…) from step 1 of your developer page.")
         XCTAssertEqual(check(key: "").first, invalid)
         XCTAssertEqual(check(key: "bk_pub_test_1").first, invalid)
     }
 
     func testInvalidEndpointStopsHostChecks() {
         let bad = DoctorFinding(id: "endpoint.invalid", severity: "error", title: "The endpoint isn't an https link domain",
-            fix: "Set endpoint to your link domain from Dashboard → Get started, e.g. https://<handle>.strait.link.")
+            fix: "Set endpoint to your link domain from step 1 of your developer page, e.g. https://<handle>.strait.link.")
         for e in ["http://\(HOST)", "acme.strait.link", "", "https://"] {
             XCTAssertEqual(check(endpoint: e, file: nil).map(\.id), ["key.ok", "endpoint.invalid"], e)
             XCTAssertEqual(check(endpoint: e, file: nil)[1], bad, e)
@@ -52,13 +52,13 @@ final class DoctorFindingsTests: XCTestCase {
     func testUnreachable() {
         XCTAssertEqual(check(file: DoctorFile(status: nil, body: nil))[1], DoctorFinding(id: "host.unreachable", severity: "error",
             title: "Can't reach \(HOST)",
-            fix: "Check that endpoint is your link domain (Dashboard → Get started) and that this device is online."))
+            fix: "Check that endpoint is your link domain (step 1 of your developer page) and that this device is online."))
     }
 
     func testFileMissing() {
         let missing = DoctorFinding(id: "host.file_missing", severity: "error",
             title: "\(HOST) doesn't serve apple-app-site-association",
-            fix: "Use your Strait link domain as endpoint (Dashboard → Get started); Strait serves this file there.")
+            fix: "Use your Strait link domain as endpoint (step 1 of your developer page); Strait serves this file there.")
         XCTAssertEqual(check(file: DoctorFile(status: 404, body: "{}"))[1], missing)
         XCTAssertEqual(check(file: DoctorFile(status: 200, body: "<html>not json</html>"))[1], missing)
         XCTAssertEqual(check(file: DoctorFile(status: 200, body: "{\"webcredentials\":{}}"))[1], missing)
@@ -67,7 +67,7 @@ final class DoctorFindingsTests: XCTestCase {
 
     func testNoApp() {
         let none = DoctorFinding(id: "app.none", severity: "error", title: "No iOS app is set up for \(HOST)",
-            fix: "Fill in Dashboard → Apps & stores (Team ID and bundle ID), wait a minute, then check again. Already done? Make sure \(HOST) is your link domain from Dashboard → Get started.")
+            fix: "Fill in step 2 of your developer page or Settings › Your app and website (Team ID and bundle ID), wait a minute, then check again. Already done? Make sure \(HOST) is your link domain from step 1 of your developer page.")
         XCTAssertEqual(check(file: aasa([]))[1], none)
         XCTAssertEqual(check(file: DoctorFile(status: 200, body: "{\"applinks\":{}}"))[1], none)
         // User-lens audit item 10: the link domain answers 404 {"error":"not configured"} until Apps & stores
@@ -81,7 +81,7 @@ final class DoctorFindingsTests: XCTestCase {
         let file = aasa([["appIDs": ["TEAM123.com.acme.shop", "TEAM123.com.acme.beta"]], ["appID": "OTHER99.com.acme.old"]])
         XCTAssertEqual(check(app: "com.acme.other", file: file)[1], DoctorFinding(id: "app.missing", severity: "error",
             title: "\(HOST) doesn't list com.acme.other",
-            fix: "Add com.acme.other in Dashboard → Apps & stores (listed now: TEAM123.com.acme.shop, TEAM123.com.acme.beta, OTHER99.com.acme.old)."))
+            fix: "Add com.acme.other in step 2 of your developer page or Settings › Your app and website (listed now: TEAM123.com.acme.shop, TEAM123.com.acme.beta, OTHER99.com.acme.old)."))
     }
 
     func testAppListedShowsFullAppID() {
