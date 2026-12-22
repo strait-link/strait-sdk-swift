@@ -16,7 +16,7 @@ A tap opens the exact screen, and every link open and install is recorded in you
 <p align="center">
   <a href="https://github.com/strait-link/strait-sdk-swift/tags"><img alt="Latest version" src="https://img.shields.io/github/v/tag/strait-link/strait-sdk-swift?sort=semver&label=version&style=flat-square&labelColor=0F0D0A&color=423B33"></a>
   <a href="https://straitlink.in/platform-status/"><img alt="SDK: Live" src="https://img.shields.io/badge/SDK-live-423B33?style=flat-square&labelColor=0F0D0A"></a>
-  <a href="https://straitlink.in/iphone-status/"><img alt="iPhone links: live · install matching: opt-in" src="https://img.shields.io/badge/iPhone%20links-live%20%C2%B7%20install%20matching%3A%20opt--in-423B33?style=flat-square&labelColor=0F0D0A"></a>
+  <a href="https://straitlink.in/iphone-status/"><img alt="iPhone links: live · install matching: live, off by default" src="https://img.shields.io/badge/iPhone%20links-live%20%C2%B7%20install%20matching%3A%20live%2C%20off%20by%20default-423B33?style=flat-square&labelColor=0F0D0A"></a>
   <a href="https://github.com/strait-link/strait-sdk-swift/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/strait-link/strait-sdk-swift/ci.yml?branch=main&label=CI&style=flat-square&labelColor=0F0D0A"></a>
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-423B33?style=flat-square&labelColor=0F0D0A"></a>
 </p>
@@ -45,7 +45,8 @@ the server and every other SDK via shared golden vectors
 > Verified by CI (`swift test` on macOS) against the golden vectors, on iPhone and iPad
 > simulators (Universal Links, custom scheme, deferred first open), and on a real iPhone 16 Pro
 > (iOS 26, 21 Oct 2026): Universal Links open the app on the link's screen with the app open, in
-> the background and closed. The scripted real-device proof is in
+> the background and closed. Install matching (deferred first open) passed a 200-tap run on a real
+> iPhone 13 (iOS 26.1) on 22 Dec 2026. The scripted real-device proof is in
 > [`Examples/StraitReference`](Examples/StraitReference/README.md).
 
 ## Guided setup
@@ -76,7 +77,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
 | Feature | Status | Notes |
 |---|---|---|
 | Direct links: Universal Links and custom schemes | ● Live | Tested on a real iPhone (iOS 26), 21 Oct 2026: app open, in the background and closed. |
-| iPhone install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in your developer page → Health: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
+| iPhone install matching (deferred links) | ● Live, off by default | Proven on a real iPhone (iPhone 13, iOS 26.1) on 22 Dec 2026, and on iPhone simulators. Off until the workspace owner switches it on in your developer page → Health: device matching, paste handoff, both or neither, read from Strait at runtime. iPhone matches are labelled Estimated. Where it stands: [iPhone status](https://straitlink.in/iphone-status/). |
 | Paste button (`StraitPasteButton`, iOS 16+) | Opt-in | Used only when paste handoff is on. Apple's system Paste control in Strait colours; the tap is the consent, so no paste prompt. |
 | Store sheet: the App Store inside your app | New | Keeps the deep link through the install. Needs your app's App Store ID; our own real-iPhone run waits on our App Store listing. |
 | Swift Package Manager | ● Live | From this repo's version tags. |
@@ -417,7 +418,7 @@ What it does:
    as the `ct` campaign token.
 2. Unless the workspace turned iPhone install matching off, it saves this
    device's match fields for that tap (`POST /v1/match-save`). The installed
-   app's normal deferred check finds it. iPhone matching is opt-in and an Estimated match.
+   app's normal deferred check finds it. iPhone matching is live, off until the owner switches it on, and an Estimated match.
 3. With `copyHandoffLink: true` and the workspace's paste handoff on, it also
    copies the one-time handoff link; the installed app claims it for an exact
    match. Off by default, because it replaces what the
