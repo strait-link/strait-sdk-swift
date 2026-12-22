@@ -2,7 +2,8 @@
 
 21 Oct 2026, real iPhone 16 Pro (iOS 26): A1-A5 and A8 passed, so iPhone links are live.
 A9 (store sheet) stops at `no_app_store_id` until this app has its own App Store record.
-The remaining **gate** rows decide when install matching stops being only opt-in.
+22 Dec 2026, real iPhone 13 (iOS 26.1): install matching passed a 200-tap run, so it is live (still off by default;
+the workspace owner switches it on). The remaining **gate** rows are kept as the regression checklist.
 Each row lists how it runs: **auto** (`scripts/device-proof.sh`, XCUITest on the
 connected phone, screenshots in `proof/<time>/*-shots/`) or **manual** (do it by
 hand and take a screenshot with side button + volume up; name it as given).

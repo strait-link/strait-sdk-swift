@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Docs: iPhone install matching is live (proven on a real iPhone 13, iOS 26.1, 22 Dec 2026) and stays off by
+  default until the workspace owner switches it on. The README and AGENTS.md no longer call it opt-in or say the
+  real-iPhone run is pending. No code change.
 - GAP-3: optional `asaToken` config (`{ try? AAAttribution.attributionToken() }`, iOS 14.3+). The SDK sends it as `asaToken` with the `/v1/match` that records the install, so Strait can ask Apple whether Apple Search Ads brought it (engine ADR 0264). Never on later launches; the SDK does not import AdServices.
 - iPhone ad measurement (V13 GAP-4, docs/adr/0003-conversion-values.md, engine ADR 0272):
   `StraitLinks.updateConversionValue(_ fine:coarse:lockWindow:completion:)` calls AdAttributionKit (iOS 17.4+) and
